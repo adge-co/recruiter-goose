@@ -60,6 +60,7 @@ const FAKE = `window.supabase = { createClient() {
       then(ok, bad) { return run(false).then(ok, bad); },
     };
     async function run(one) {
+      if (window.__fail > 0 && op === "update") { window.__fail--; return { data: null, error: { message: "Couldn't save. Check your connection." } }; }
       const t = db[table], hit = r => filters.every(([c, v]) => r[c] === v);
       if (op === "update") { t.filter(hit).forEach(r => Object.assign(r, structuredClone(patch))); rows = t.filter(hit); }
       else if (op === "upsert") {
@@ -595,10 +596,10 @@ if (part("offers")) {
     await page.fill("#prText", "Subject: Your offer\nUnfortunately Ridgeline Interiors has to rescind your offer due to budget cuts.");
     await page.click("#prGo");
     await page.waitForSelector("#mineBody [data-mailyes]");
-    assert.equal(await page.textContent("#mineBody [data-mailyes]"), "Mark They Pulled It");
+    assert.equal(await page.locator("#mineBody [data-mailyes]").first().textContent(), "They Pulled It");
     await page.waitForTimeout(400);
     await shot(page, "phone-light-offer-pulled-email");
-    await page.click("#mineBody [data-mailyes]");
+    await page.locator("#mineBody [data-mailyes]").first().click();
     await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").status === "closed");
     assert.equal((await row("off1")).job.outcome.kind, "withdrawn");
     assert.equal(await page.locator(".party").count(), 0, "bad news gets no confetti");
@@ -609,6 +610,72 @@ if (part("offers")) {
     await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").status === "offer");
     await page.click("#sheet [data-close]");
     await page.locator('#mineBody .rows [data-open="gh:buildco:4"]').click();
+  });
+  await step("[offers] a save that fails says so and keeps the question up", async () => {
+    await page.click('#sheetBody [data-status="off4"][data-val="closed"]');
+    await page.evaluate(() => { window.__fail = 1; });
+    await page.click('.party [data-ended="declined"]');
+    await page.waitForSelector('.party [data-ended="declined"]:not([disabled])');
+    assert.equal((await row("off4")).status, "offer");
+    await page.click(".party [data-safe]");
+    // Turning down the others: one of them doesn't save, so it isn't counted as done.
+    await page.locator('#sheetBody [data-outcome="off4"][data-val="accepted"]').dblclick();
+    await page.waitForSelector(".takeover.told .tk-done");
+    assert.equal(await page.locator(".takeover").count(), 1, "a double tap plays it once");
+    await page.click(".takeover .tk-done");
+    await page.waitForSelector("[data-othersyes]");
+    await page.evaluate(() => { window.__fail = 1; });
+    await page.click("[data-othersyes]");
+    await page.waitForFunction(() => document.querySelector("#toast").textContent.includes("1 of 1 didn't save"));
+    assert.equal((await row("off1")).status, "offer");
+    await page.click("[data-othersyes]:not([disabled])");
+    await page.waitForSelector(".party", { state: "detached" });
+    assert.equal((await row("off1")).job.outcome.for, "off4");
+  });
+  await step("[offers] when the accepted job falls through, it asks about the ones turned down for it", async () => {
+    await page.click('#sheetBody [data-status="off4"][data-val="closed"]');
+    await page.click('.party [data-ended="withdrawn"]');
+    await page.waitForSelector("[data-reopenyes]");
+    assert.ok((await page.textContent(".party")).includes("Ridgeline Interiors") && !(await page.textContent(".party")).includes("Prairie"));
+    await page.waitForTimeout(200);
+    await shot(page, "phone-light-offers-reopen");
+    await page.click("[data-reopenyes]");
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").status === "offer");
+    assert.equal((await row("off4")).job.outcome.kind, "withdrawn");
+  });
+  await step("[offers] an offer pulled before it was marked goes back to Interviewing on Undo", async () => {
+    await page.click('#sheetBody [data-status="off4"][data-val="interview"]');
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off4").status === "interview");
+    await page.locator(".party button").first().click();
+    await page.click("#sheet [data-close]");
+    const paste = async (id, text) => { await page.click("#mineBody [data-pastereply]"); await page.click(`#sheetBody [data-prjob="${id}"]`); await page.fill("#prText", text); await page.click("#prGo"); await page.waitForSelector("#mineBody [data-mailyes]"); };
+    await paste("off4", "BuildCo here. We are rescinding your offer. I'm sorry.");
+    await page.evaluate(() => { window.__fail = 1; });
+    await page.click("#mineBody [data-mailyes]");
+    await page.waitForFunction(() => document.querySelector("#toast").textContent.includes("Couldn't save"));
+    assert.equal((await row("off4")).status, "interview");
+    await page.click("#mineBody [data-mailyes]");   // still there to try again
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off4").status === "closed");
+    await page.click("#mineBody details summary").catch(() => {});
+    await page.locator('#mineBody .rows [data-open="gh:buildco:4"]').click();
+    await page.click('#sheetBody [data-occlear="off4"]');
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off4").status === "interview");
+    assert.ok(!(await page.textContent("#sheetBody")).includes("They Pulled the Offer"));
+    // A no pasted on an open offer asks whose no it was.
+    await page.click("#sheet [data-close]");
+    await paste("off1", "Sorry you decided to decline. Another candidate has been selected for the Ridgeline Interiors job.");
+    await page.waitForTimeout(400);
+    await shot(page, "phone-light-offer-whose-no");
+    await page.click("#mineBody [data-own]");
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").job.outcome?.kind === "declined");
+    await page.click("#mineBody details summary").catch(() => {});
+    await page.locator('#mineBody .rows [data-open="gh:ridgelineinteriors:1"]').click();
+    await page.click('#sheetBody [data-occlear="off1"]');
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").status === "offer");
+    await page.click("#sheet [data-close]");
+    await page.locator('#mineBody .rows [data-open="gh:buildco:4"]').click();
+    await page.click('#sheetBody [data-status="off4"][data-val="offer"]');
+    await page.locator(".party button").first().click();
   });
   await step("[offers] moving an offer back by hand clears its outcome", async () => {
     await page.click('#sheetBody [data-status="off4"][data-val="interview"]');

@@ -439,7 +439,7 @@
     "\\b(not|won'?t|cannot|can'?t|unable to|no longer|decided against)\\b[^.?!]{0,30}\\b(invit|advanc|mov(e|ing)\\b[^.?!]{0,30}\\b(ahead|forward)|forward with (you|your)|proceed|continu|select|consider|pursu|fill|available|offer you|extend)",
     "\\bnot (moving|move) your [^.?!]{0,30}forward",
     // someone else got it
-    "\\b(went|going|gone|go|move|moving|proceed|proceeding|decided to go|ended up going|pursue|pursuing|interview|interviewing) (ahead |forward )?(with )?(someone|another|other|a different|an internal|candidates|applicants|a candidate whose)",
+    "\\b(went|going|gone|go|move|moving|proceed|proceeding|decided to go|ended up going|pursue|pursuing|interview|interviewing) (ahead |forward )?(with )?(someone|a (guy|gal|person) (who|with)|another|other|a different|an internal|candidates|applicants|a candidate whose)",
     "\\b(another|a different) direction|offer(ed)? the (role|position|job|spot) to (another|someone|a different|an internal)",
     "\\b(offered|given|filled) (the (role|position|job|spot) )?(to )?(another|someone|internally|from within)|\\b(hire|hired|hiring|selected|chose|chosen|picked|extend|extended|offer|offered|give|gave|given)( the (role|position|job|spot|offer))?( to)? (a |an )?(another|other|someone|somebody|guy|gal|person|internal|different|candidate whose|a candidate whose)\\b|promote from within|hire(d)? (someone|internally)|internal candidate|another (candidate|applicant) (who|whose|was|has)",
     "\\b(whose|with) (qualifications|experience|background|skills)[^.?!]{0,40}(more closely|better|closer)",
@@ -463,16 +463,26 @@
     "\\b(offer|offering|extend|extending)( to)? you (the |a |an |our )?([\\w$/,-]+ ){0,4}(position|role|job|spot|opportunity to join)|\\b(extend|extending|make|making) (you )?an offer|\\bmake you an offer",
     "\\b(like|wants?|love|going|ready|decided) to hire you|hire you (as|for|on)|\\bwe want you\\b|want you (on|as|for|to join)|offer in writing|terms of (this|the|your) offer|you'?re hired|you got the (job|position|spot)|(job|position|role|spot) is yours|want you (as|on|for) (our|the)|bring you on( board)?\\b|welcome (aboard|to the team)",
   ].join("|"));
-  // An offer taken back. Read before the offer words, since these emails say "your offer" too. An offer letter's own fine print
-  // ("we may rescind this offer if…"), a better offer replacing the first, and the person's own no are not this.
-  const THE_OFFER = "( (back|the|our|your|this|that|job|employment|formal|verbal|written|conditional|contingent|previous|previously|extended|earlier|initial))* offer\\b";
+  // An offer taken back. Read before the offer words, since these emails say "your offer" too. Three things look like it and
+  // aren't: an offer letter's own fine print ("failure to pass will result in this offer being rescinded"), a better offer
+  // replacing the first, and the company answering the person's own no. When in doubt it isn't pulled.
+  const THE_OFFER = "( (back|the|our|your|its|their|this|that|any|all|outstanding|job|employment|formal|verbal|written|conditional|contingent|previous|previously|extended|earlier|initial))* offers?\\b";
+  const TAKE_BACK = "(rescind(ing|ed)?|revok(e|ing|ed)|withdraw(ing|n)?|withdrew|retract(ing|ed)?|cancel(l?ing|l?ed)?|pull(ing|ed)?|tak(e|ing) back|took back)";
   const PULLED = new RegExp([
-    `(?<!\\b(not|never|won't|isn't|aren't|don't|didn't) )\\b(rescind(ing|ed)?|revok(e|ing|ed)|withdraw(ing|n)?|withdrew|retract(ing|ed)?|cancel(l?ing|l?ed)?|pull(ing|ed)?|tak(e|ing) back|took back)${THE_OFFER}`,
-    "\\boffer\\b[^.?!]{0,60}\\b(is|was|been|being|be) (now |formally |officially )?(rescinded|revoked|withdrawn|retracted|pulled|cancell?ed|off the table|no longer (valid|available|on the table))",
-    `\\b(no longer|unable to|not able to|can'?t|cannot|not be|won'?t be)\\b[^.?!]{0,25}\\b(honor|(mov(e|ing) forward|proceed(ing)?|go(ing)? (ahead|forward|through)) with)${THE_OFFER}`,
+    `\\b${TAKE_BACK}${THE_OFFER}|\\b(tak(e|ing)|took|pull(ing|ed)?) (the|your|our|that|this) (job )?offer back\\b|\\bback(ing|ed)? out of (the|our|your|this) (job )?offer\\b`,
+    "\\boffer\\b[^.?!]{0,60}\\b(is|was|been|being) (now |hereby |formally |officially |unfortunately )?(rescinded|revoked|withdrawn|retracted|pulled|cancell?ed|void|null and void|off the table|no longer (valid|available|on the table))",
+    `\\b(no longer|unable to|not able to|can'?t|cannot|not be|won'?t be|not|not to)\\b[^.?!]{0,25}\\b(honor|(mov(e|ing) forward|proceed(ing)?|go(ing)? (ahead|forward|through)) with)${THE_OFFER}`,
+    "\\b(can|are|is) no longer (able to )?offer(ing)? you (the|a|this|that)|\\bdisregard (the|your|our|that) (job )?offer( letter)?\\b|\\b(not able|unable) to bring you on\\b|\\byour start date (is|has been) cancell?ed",
+    "\\b(retirar|cancelar|retiramos|retirado) (la|nuestra|su) oferta",
   ].join("|"));
-  const NOT_PULLED = /\b(if|unless|may|might|could|reserves?|subject to|contingent (on|upon)|until|expires?)\b|\b(revised|updated|new|corrected|better|another) offer|(another|other|different) (candidate|applicant)|\b(per|at|as) (your request|you (asked|requested))|\byou (declined|turned)/;
-  const FORM = /\b(if (you are|you're) (selected|chosen|not selected|a (good |strong )?(fit|match))|if your (qualifications|experience|background|skills|application)|if we (would|'d|decide|feel|determine|think|need|have|find|wish)|should (your|you|we|there)\b|(candidates|applicants|those) (selected|chosen|we select)|if (another|other) (candidate|applicant|position|opening|role)|(selected|qualified|top|shortlisted) (candidates|applicants)|if there (is|'s) a (fit|match)|only (candidates|applicants|those)|due to (the )?(high |large )?(volume|number)|unable to respond|can'?t respond to|reach out if|in touch with the candidates|will be in touch with|contact you if|keep your (resume|info|information) on file|kept on file)/;
+  const FINE_PRINT = /\b(if|unless|may|might|could|reserves?|subject to|contingent (on|upon)|until|expires?|will result|results? in|grounds for|in the event|failure to|after which|automatically|before)\b|\b(not|never|nobody is|no one is|won't|isn't|is not|aren't|don't|didn't|hasn't|haven't) (been |being )?(rescind|revok|withdr|retract|cancel|pull|tak)|\b(revised|updated|new|corrected|better|another) offer\b|\boffer (to|we made( to)?) (another|someone)|\b(first|top|other|another) (choice|pick|candidate|applicant)[^.?!]{0,20} (rescind|revok|withdr|cancel|pull)|\boffer (to|we made( to)?|with) (our|the) (first|top|other)/;
+  // A live offer in the same email outranks it, and so does the person having said no first.
+  const OFFERING = /\b(we're|we are|i'm|i am|we'd|we would|i'd|i would) (so |very |really )?(pleased|excited|happy|thrilled|glad|delighted|like|love) to (offer|extend|make)\b|\b(offer letter|formal offer) is attached|\battached (is|you'll find) (your|the|our)[^.?!]{0,20} offer|\bwelcome (to the team|aboard)/;
+  const OWN_NO = /\byou( have|'ve)? (decided|chosen|opted|elected) (to (decline|withdraw|pass|turn|go with|stay|take|pursue|accept)|not to|against)|\byou( have|'ve|'re| are)? (declin(ed|ing)|turn(ed|ing) (it|us|the|this|our|down)\b|staying (where|put|with)|going with (the other|another|someone|a different)|taking (another|the other))|\byou( have|'ve)? (accepted|took|taken|found) (a|an|another|the other|something)\b[^.?!]{0,25}(elsewhere|offer|job|position|role|else)|\bchosen (another|a different)|\blike we (talked about|discussed)|\bhate to lose you|\benjoy the new\b|\b(work out|go) on your end|\byour (decision to|declin)|\byou (won't|will not|aren't|are not|can't) be (joining|accepting|coming)|\bcongrat\w*[^.?!]{0,20} new (job|role|position|gig)|\b(per|at) your request|\bas you (asked|requested)/;
+  const SALE = /\d% off|\bon sale\b|\bcoupon|\bpromo/;   // a store's offer, not a job's
+  const pulled = (sents, all) => !SALE.test(all) && !OFFERING.test(all) && !OWN_NO.test(all) &&
+    sents.some(x => x.split(/;|,? but /).some(c => PULLED.test(c) && !FINE_PRINT.test(c)));
+  const FORM = /\b(before (we (can |could )?|making |extending )[^.?!]{0,20}offer|if (you are|you're) (selected|chosen|not selected|a (good |strong )?(fit|match))|if your (qualifications|experience|background|skills|application)|if we (would|'d|decide|feel|determine|think|need|have|find|wish)|should (your|you|we|there)\b|(candidates|applicants|those) (selected|chosen|we select)|if (another|other) (candidate|applicant|position|opening|role)|(selected|qualified|top|shortlisted) (candidates|applicants)|if there (is|'s) a (fit|match)|only (candidates|applicants|those)|due to (the )?(high |large )?(volume|number)|unable to respond|can'?t respond to|reach out if|in touch with the candidates|will be in touch with|contact you if|keep your (resume|info|information) on file|kept on file)/;
   const ASK = new RegExp([
     "\\b(schedule|set up|arrange|book|pick|grab|select|choose)\\b[^.?!]{0,30}\\b(time|call|interview|phone screen|screen|video|chat|meeting|conversation|slot)",
     "\\binterview (stage|slot|you|with)|(phone|video|in-person|onsite|on-site|zoom|teams|second|final|on-demand) (round |video )?interview|come in for an interview|invited to (a|an)|invite you|offer you an interview",
@@ -512,7 +522,7 @@
     const sents = t.split(/(?<=[.!?])\s+|\n/).map(x => x.trim()).filter(x => x.trim() && (!HOURS.test(x) || /\b(interview|reschedul|move your)/.test(x)) && !NOISE.test(x));
     const firm = sents.filter(x => !FORM.test(x)).join(" "), said = sents.join(" ");
     const about = ABOUT_A_JOB.test(said);
-    if (sents.some(x => PULLED.test(x) && !NOT_PULLED.test(x))) return "pulled";
+    if (pulled(sents, t)) return "pulled";
     if (NO.test(firm) || sents.some(x => /^(no|not) (at this time|right now|for now)\b/.test(x))) return "closed";   // "Not at this time, but we'll keep your resume on file"   // first: "we won't be able to offer you the position" is a no
     if (/\b(on hold|hold off on (filling|hiring|the)|paus(e|ed|ing) (hiring|the search|this search|the role))\b/.test(said)) return null;   // paused, not closed: it may reopen
     if (OFFER.test(firm) && !/\boffer you (an? |the )?(interview|call|lunch|meal|time)/.test(firm)) return "offer";

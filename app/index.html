@@ -1160,14 +1160,14 @@ function offerInfoBox(s) {
     <div class="btnrow"><button class="btn small" type="submit">Save the Offer</button><button class="btn ghost small" type="button" data-offercancel>Cancel</button></div></form>`;
   const have = OFFER_FIELDS.filter(([k]) => o[k]), missing = OFFER_FIELDS.filter(([k]) => !o[k] && k !== "notes");
   return `<h3>The Offer</h3>${have.length ? `<div class="offerkv">${have.map(([k, l]) => `<div class="kv"><div class="k">${l}</div><div class="v">${esc(offerVal(k, o[k]))}</div></div>`).join("")}</div>` : `<p class="hint">Type in what they offered, and it lines up beside your other offers.</p>`}
-    ${have.length && missing.length ? `<p class="hint">Still to ask: ${missing.map(f => f[1]).join(", ")}.</p>` : ""}
+    ${have.length && missing.length && s.status === "offer" && !outcomeOf(s) ? `<p class="hint">Still to ask: ${missing.map(f => f[1]).join(", ")}.</p>` : ""}
     <div class="btnrow"><button class="btn ghost small" data-offeredit="${s.id}">${have.length ? "Edit the Offer" : "Add What They Offered"}</button>${offersAll().length > 1 ? `<button class="btn ghost small" data-compare>Compare Offers</button>` : ""}</div>`;
 }
-const offersAll = () => saved.filter(x => x.status === "offer" || outcomeOf(x));
+const offersAll = () => saved.filter(hadOffer);
 function compareOffers() {
   const list = offersAll().sort((a, b) => (outcomeOf(a)?.kind === "accepted" ? -1 : 0) - (outcomeOf(b)?.kind === "accepted" ? -1 : 0) || !!outcomeOf(a) - !!outcomeOf(b));
   const pays = list.map(x => basePay(x.job.offerInfo)), top = Math.max(...pays);
-  const head = list.map((x, i) => `<th scope="col"><div class="co">${esc(x.job.company)}</div><div class="ct">${esc(x.job.title)}</div>${outcomeChip(x) || `<span class="pill">Open</span>`}${top && pays[i] === top && pays.filter(p => p).length > 1 ? ` <span class="pill strong">Highest Base</span>` : ""}</th>`).join("");
+  const head = list.map((x, i) => `<th scope="col"><div class="co">${esc(x.job.company)}</div><div class="ct">${esc(x.job.title)}</div>${outcomeChip(x) || `<span class="pill">${x.status === "closed" ? "Closed" : "Open"}</span>`}${top && pays[i] === top && pays.filter(p => p).length > 1 ? ` <span class="pill strong">Highest Base</span>` : ""}</th>`).join("");
   const rows = OFFER_FIELDS.map(([k, l]) => `<tr><th scope="row">${l}</th>${list.map(x => { const v = x.job.offerInfo?.[k]; return v ? `<td>${esc(offerVal(k, v))}</td>` : k === "notes" ? `<td></td>` : `<td><span class="ask">Ask</span></td>`; }).join("")}</tr>`).join("");
   $("#sheetBody").dataset.job = "";
   $("#sheetBody").innerHTML = `<div class="grab"><div style="flex:1"></div>${X_BTN}</div><div class="page"><h2 style="margin-top:0">Your Offers, Side by Side</h2>
@@ -1309,7 +1309,7 @@ document.addEventListener("click", async e => {
   const st = stb && { value: stb.dataset.val };
   if (st && st.value === before.status) return;
   if (st?.value === "closed" && before.status === "offer") { askOutcome(before); return; }   // an offer never just closes: which was it?
-  if (st?.value === "offer" && outcomeOf(before)) { await reopenOffer(before); return; }      // the same as Undo, not a new offer
+  if (st?.value === "offer" && outcomeOf(before)) { await reopenOffer(before, "offer"); return; }      // the same as Undo, not a new offer
   const patch = st ? { status: st.value } : { follow_up: fu.dataset.days ? isoDay(+fu.dataset.days) : null };
   if (st && outcomeOf(before)) { patch.job = { ...before.job }; delete patch.job.outcome; }   // moved by hand: the offer's outcome no longer holds
   if (st?.value === "applied" && before.status !== "applied" && !before.follow_up) patch.follow_up = isoDay(7);
@@ -1428,71 +1428,109 @@ document.addEventListener("click", async e => {
   if (!$("#sheet").classList.contains("hidden")) closeSheet();
 });
 
-// Saving an outcome: Accepted stays an Offer, the other two close it out. null clears it back to an open Offer.
-async function setOutcome(s, outcome) {
-  const job = { ...s.job }; if (outcome) job.outcome = outcome; else delete job.outcome;
-  const { data, error } = await sb.from("saved_jobs").update({ job, status: outcome && outcome.kind !== "accepted" ? "closed" : "offer", updated_at: new Date().toISOString() }).eq("id", s.id).select().single();
+// Saving an outcome: Accepted stays an Offer, the other two close it out. null clears it, back to where the job stood before:
+// an open Offer, or the earlier stage when a pulled offer was the first they'd heard of one.
+async function setOutcome(s, outcome, back) {
+  const job = { ...s.job }, from = back || job.outcome?.from || "offer";
+  if (outcome) job.outcome = outcome; else { delete job.outcome; if (job.mail?.kind === "pulled") delete job.mail; }
+  const { data, error } = await sb.from("saved_jobs").update({ job, status: !outcome ? from : outcome.kind === "accepted" ? "offer" : "closed", updated_at: new Date().toISOString() }).eq("id", s.id).select().single();
   if (error) { toast(error.message); return null; }
   saved = saved.map(x => x.id === s.id ? data : x);
   return data;
 }
 const reSheet = s => { if (!$("#sheet").classList.contains("hidden") && $("#sheetBody").dataset.job === s.job_key) openSheet(s.job_key, true); };
+let accepting = false;   // a second tap while the first is saving does nothing
 async function acceptOffer(s) {
-  // Only one offer can be the one they took: an earlier pick goes back to an open offer.
-  const was = saved.find(x => x.id !== s.id && outcomeOf(x)?.kind === "accepted");
-  const data = await setOutcome(s, { kind: "accepted", at: isoDay() });
-  if (!data) return;
-  if (was && !await setOutcome(was, null)) { await setOutcome(data, outcomeOf(s)); renderMine(); renderMatches(); reSheet(s); return; }   // never two
-  renderMine(); renderMatches(); reSheet(data);
-  if (was) toast(`${was.job.company} is back to an open offer.`);
-  celebrate("hired", data, () => askOthers(data));
+  if (accepting) return;
+  accepting = true;
+  try {
+    // Only one offer can be the one they took: an earlier pick goes back to an open offer, or stays put if this one can't save.
+    const was = saved.find(x => x.id !== s.id && outcomeOf(x)?.kind === "accepted"), wasO = outcomeOf(was);
+    if (was && !await setOutcome(was, null)) return;
+    const data = await setOutcome(s, { kind: "accepted", at: isoDay() });
+    if (!data && was) await setOutcome(was, wasO);
+    if (data && was) for (const x of turnedDownFor(was)) await setOutcome(x, { ...x.job.outcome, for: s.id });   // still turned down, now for this one
+    renderMine(); renderMatches();
+    if (!data) return;
+    reSheet(data);
+    if (was) toast(`${was.job.company} is back to an open offer.`);
+    celebrate("hired", data, () => askOthers(data));
+  } finally { accepting = false; }
 }
-// Undo: back to an open offer. Undoing Accepted also reopens the offers that were turned down along with it.
-async function reopenOffer(s) {
-  const along = outcomeOf(s)?.kind === "accepted" ? saved.filter(x => x.job?.outcome?.for === s.id) : [];
-  const data = await setOutcome(s, null); if (!data) return;
-  let back = 0; for (const x of along) if (await setOutcome(x, null)) back++;
-  outcomeDraft = null; renderMine(); renderMatches(); reSheet(data);
-  toast(back ? `Back to an open offer, along with ${back === 1 ? "the other one" : `the other ${back}`}.` : "Back to an open offer.");
+// A question over the page: the rest can't be reached until it's answered, Escape gives the safe answer (data-safe), and
+// focus starts there and goes back where it was.
+function askCard(html) {
+  const div = document.createElement("div"), had = document.activeElement, under = [...document.body.children].filter(x => !x.inert && x.id !== "toast");
+  div.className = "party"; div.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-labelledby="askH">${html}</div>`;
+  under.forEach(x => x.inert = true);
+  document.body.appendChild(div); div.querySelector("[data-safe]").focus();
+  const buttons = off => div.querySelectorAll("button").forEach(b => b.disabled = off);
+  return { div, busy: () => buttons(true), again: () => { buttons(false); div.querySelector("[data-safe]").focus(); },
+    close() { div.remove(); under.forEach(x => x.inert = false); if (had?.isConnected) had.focus(); } };
+}
+const jobList = list => `<ul class="olist">${list.map(x => `<li><b>${esc(x.job.company)}</b><span>${esc(x.job.title)}</span></li>`).join("")}</ul>`;
+const turnedDownFor = s => saved.filter(x => x.job?.outcome?.for === s.id);   // the offers turned down when this one was taken
+// Runs one save per job. Returns how many didn't save, and says so.
+async function saveEach(list, fn) {
+  let missed = 0; for (const x of list) if (!await fn(x)) missed++;
+  if (missed) toast(`${missed} of ${list.length} didn't save. Try again.`);
+  return missed;
+}
+// Undo, or Offer tapped on one that ended. Undoing Accepted also reopens the offers that were turned down along with it;
+// they go first, so if one doesn't save, Undo is still there to tap again.
+async function reopenOffer(s, back) {
+  const along = outcomeOf(s)?.kind === "accepted" ? turnedDownFor(s) : [];
+  const missed = await saveEach(along, x => setOutcome(x, null)), data = !missed && await setOutcome(s, null, back);
+  outcomeDraft = null; renderMine(); renderMatches(); if (!data) return;
+  reSheet(data);
+  toast(data.status !== "offer" ? `Back to ${STAGE_WORD[data.status]}.` : along.length ? `Back to an open offer, along with ${along.length === 1 ? "the other one" : `the other ${along.length}`}.` : "Back to an open offer.");
 }
 // Closed on an offer asks which way it ended, so it's never just gone. The day and the reason can be edited after.
 function askOutcome(s) {
-  const div = document.createElement("div"); div.className = "party";
-  div.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-labelledby="endedH"><h2 id="endedH">What Happened With This Offer?</h2>
-    <ul class="olist"><li><b>${esc(s.job.company)}</b><span>${esc(s.job.title)}</span></li></ul>
+  const took = outcomeOf(s)?.kind === "accepted";
+  const q = askCard(`<h2 id="askH">What Happened With This Offer?</h2>${jobList([s])}
     <div class="ended"><button class="btn ghost wide" data-ended="declined">${OUTCOME.declined}</button><button class="btn ghost wide" data-ended="withdrawn">${OUTCOME.withdrawn}</button>
-    <button class="linkbtn" data-ended="">${outcomeOf(s) ? "Keep It Accepted" : "Keep It Open"}</button></div></div>`;
-  document.body.appendChild(div);
-  div.addEventListener("click", async e => {
-    const b = e.target.closest("[data-ended]"); if (!b) return;
-    const kind = b.dataset.ended;
-    if (kind) {
-      div.querySelectorAll("button").forEach(x => x.disabled = true);
-      const data = await setOutcome(s, { kind, at: isoDay() });
-      if (data) { outcomeDraft = null; renderMine(); renderMatches(); reSheet(data); toast(`Marked ${OUTCOME[kind]}. It's in Closed.`); }
-    }
-    div.remove();
+    <button class="linkbtn" data-safe>${took ? "Keep It Accepted" : "Keep It Open"}</button></div>`);
+  q.div.addEventListener("click", async e => {
+    if (e.target.closest("[data-safe]")) { q.close(); return; }
+    const kind = e.target.closest("[data-ended]")?.dataset.ended; if (!kind) return;
+    q.busy();
+    const data = await setOutcome(s, { kind, at: isoDay() });
+    if (!data) { q.again(); return; }
+    outcomeDraft = null; q.close(); renderMine(); renderMatches(); reSheet(data); toast(`Marked ${OUTCOME[kind]}. It's in Closed.`);
+    if (took) askReopen(data);
   });
-  div.querySelector("[data-ended]").focus();
+}
+// The job they took fell through: the offers turned down for it, reopened in one tap or left as they are.
+function askReopen(s) {
+  const list = turnedDownFor(s); if (!list.length) return;
+  const one = list.length === 1;
+  const q = askCard(`<h2 id="askH">Reopen the ${one ? "Other Offer" : `Other ${list.length} Offers`}?</h2>${jobList(list)}
+    <p class="hint">You turned ${one ? "it" : "them"} down when you took ${esc(s.job.company)}.</p>
+    <div class="btnrow" style="justify-content:center"><button class="btn" data-reopenyes>Yes, Reopen ${one ? "It" : "Them"}</button><button class="btn ghost" data-safe>Leave ${one ? "It" : "Them"} Closed</button></div>`);
+  q.div.querySelector("[data-safe]").onclick = q.close;
+  q.div.querySelector("[data-reopenyes]").onclick = async () => {
+    q.busy();
+    const missed = await saveEach(turnedDownFor(s), x => setOutcome(x, null));
+    renderMine(); renderMatches(); if (missed) { q.again(); return; }
+    q.close(); toast(one ? "Back to an open offer." : `${list.length} offers are open again.`);
+  };
 }
 // After the big moment: the other open offers, turned down in one tap or left as they are.
 function askOthers(s) {
-  const others = saved.filter(x => x.id !== s.id && x.status === "offer" && !outcomeOf(x));
+  const open = () => saved.filter(x => x.id !== s.id && x.status === "offer" && !outcomeOf(x)), others = open();
   if (!others.length) return;
-  const div = document.createElement("div"); div.className = "party";
-  div.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-labelledby="othersH"><h2 id="othersH">Turn Down the ${others.length === 1 ? "Other Offer" : `Other ${others.length} Offers`}?</h2>
-    <ul class="olist">${others.map(x => `<li><b>${esc(x.job.company)}</b><span>${esc(x.job.title)}</span></li>`).join("")}</ul>
-    <p class="hint">${others.length === 1 ? "It moves" : "They move"} to Closed as I Turned It Down, dated today, with Took Another Offer as the reason. You still tell them yourself.</p>
-    <div class="btnrow" style="justify-content:center"><button class="btn" data-othersyes>Yes, Mark ${others.length === 1 ? "It" : "Them"}</button><button class="btn ghost" data-othersno>Leave ${others.length === 1 ? "It" : "Them"} Open</button></div></div>`;
-  document.body.appendChild(div);
-  div.querySelector("[data-othersno]").onclick = () => div.remove();
-  div.querySelector("[data-othersyes]").onclick = async e => {
-    e.target.disabled = true;
-    for (const x of others) await setOutcome(x, { kind: "declined", at: isoDay(), reason: "Took Another Offer", for: s.id });
-    div.remove(); renderMine(); renderMatches(); reSheet(s);
-    toast(`Marked ${others.length === 1 ? "1 offer" : others.length + " offers"} I Turned It Down.`);
+  const one = others.length === 1;
+  const q = askCard(`<h2 id="askH">Turn Down the ${one ? "Other Offer" : `Other ${others.length} Offers`}?</h2>${jobList(others)}
+    <p class="hint">${one ? "It moves" : "They move"} to Closed as I Turned It Down, dated today, with Took Another Offer as the reason. You still tell them yourself.</p>
+    <div class="btnrow" style="justify-content:center"><button class="btn" data-othersyes>Yes, Mark ${one ? "It" : "Them"}</button><button class="btn ghost" data-safe data-othersno>Leave ${one ? "It" : "Them"} Open</button></div>`);
+  q.div.querySelector("[data-safe]").onclick = q.close;
+  q.div.querySelector("[data-othersyes]").onclick = async () => {
+    q.busy();
+    const missed = await saveEach(open(), x => setOutcome(x, { kind: "declined", at: isoDay(), reason: "Took Another Offer", for: s.id }));
+    renderMine(); renderMatches(); reSheet(s); if (missed) { q.again(); return; }
+    q.close(); toast(`Marked ${one ? "1 offer" : others.length + " offers"} I Turned It Down.`);
   };
-  div.querySelector("[data-othersyes]").focus();
 }
 document.addEventListener("click", async e => {
   const t = e.target.closest("[data-outcome],[data-ocwhy],[data-occancel],[data-ocsave],[data-occlear]"); if (!t) return;
@@ -1506,13 +1544,14 @@ document.addEventListener("click", async e => {
   if (t.dataset.ocwhy !== undefined && outcomeDraft) { outcomeDraft.reason = outcomeDraft.reason === t.dataset.ocwhy ? "" : t.dataset.ocwhy; outcomeDraft.at = $("#ocAt")?.value || outcomeDraft.at; reSheet(sheetJob()); return; }
   if (t.dataset.occancel !== undefined) { outcomeDraft = null; reSheet(sheetJob()); return; }
   if (t.dataset.ocsave) {
-    const s = saved.find(x => x.id === t.dataset.ocsave), d = outcomeDraft; if (!d) return;
+    const s = saved.find(x => x.id === t.dataset.ocsave), d = outcomeDraft, was = outcomeOf(s); if (!d) return;
     t.disabled = true;
     const at = $("#ocAt")?.value || isoDay();
-    const data = await setOutcome(s, { kind: d.kind, at: at > isoDay() ? isoDay() : at, ...(d.reason ? { reason: d.reason } : {}) });
+    const data = await setOutcome(s, { kind: d.kind, at: at > isoDay() ? isoDay() : at, ...(d.reason ? { reason: d.reason } : {}), ...(was?.kind === d.kind && was.for ? { for: was.for } : {}), ...(was?.from ? { from: was.from } : {}) });
     if (!data) { t.disabled = false; return; }
     outcomeDraft = null; renderMine(); renderMatches(); reSheet(data);
     toast(d.kind === "declined" ? "Marked I Turned It Down. It's in Closed." : "Marked They Pulled It. It's in Closed.");
+    if (was?.kind === "accepted") askReopen(data);
     return;
   }
   if (t.dataset.occlear) {
@@ -1523,8 +1562,7 @@ document.addEventListener("click", async e => {
 // ---------- Big moments ----------
 function celebrate(kind, s, done) {
   if (kind === "hired") return hired(s, done);
-  // Once saved jobs carry applied_at, a job closed before applying doesn't count; until then every closed job does.
-  const applied = saved.filter(x => x.applied_at || ["applied", "interview", "offer"].includes(x.status) || (x.status === "closed" && !("applied_at" in x))).length;
+  const applied = searchStats().applied;
   const div = document.createElement("div"); div.className = "party";
   div.innerHTML = kind === "offer"
     ? `<div class="card"><img class="mascot" src="img/cheer.webp" alt=""><div class="big" id="countUp">0</div><p class="hint" style="margin:0 0 6px">${applied === 1 ? "application" : "applications"} sent to get here</p><h1>You Got an Offer!</h1><p>${esc(s.job.title)} at ${esc(s.job.company)}. Honk honk.</p><button class="btn wide">Back to My Jobs</button></div>`
@@ -1864,6 +1902,7 @@ async function checkReplies(quiet) {
       const h = n => (msg.payload?.headers || []).find(x => x.name === n)?.value || "";
       const body = Tailor.mailText(msg.payload) || msg.snippet || "";
       const kind = Tailor.readReply(h("Subject"), body), to = Tailor.nextStatus(s.status, kind);
+      if (!to && s.status === "offer" && kind === "offer") break;   // the newest word is that the offer stands
       if (!to) continue;
       found.push({ sid: s.id, msgId: id, to, kind, from: h("From").replace(/\s*<.*>$/, "").replace(/"/g, "") || s.job.company, email: (h("From").match(/<([^>]+)>/) || [])[1] || (/^[^\s<]+@[^\s>]+$/.test(h("From").trim()) ? h("From").trim() : ""), subject: h("Subject"),
         snippet: body.replace(/\s+/g, " ").trim().slice(0, 220), at: new Date(Number(msg.internalDate) || Date.now()).toISOString() });
@@ -1887,13 +1926,17 @@ function mailCards() {
   if (!mailSuggest.length) return "";
   return `<div class="today">${mailSuggest.map((m, i) => { const s = saved.find(x => x.id === m.sid); if (!s) return "";
     return `<div class="nudge go mailnudge"><div class="ni">${I.send}</div><div><b>${esc(s.job.title)} at ${esc(s.job.company)}</b><span>${m.from ? `${esc(m.from)} wrote` : "You pasted"} ${shortDay(m.at)}${m.subject ? `: “${esc(m.subject)}${/[.!?]$/.test(m.subject) ? "" : "."}”` : ":"} ${esc(m.snippet)}</span>
-      <div class="btnrow" style="margin-top:8px"><button class="btn small" data-mailyes="${i}">${m.to === "pulled" ? "Mark They Pulled It" : `Move to ${STAGE_WORD[m.to]}`}</button><button class="btn ghost small" data-mailno="${i}">Not Now</button></div></div></div>`; }).join("")}
+      <div class="btnrow" style="margin-top:8px"><button class="btn small" data-mailyes="${i}">${m.to === "pulled" ? "They Pulled It" : `Move to ${STAGE_WORD[m.to]}`}</button>${m.to === "pulled" && s.status === "offer" ? `<button class="btn ghost small" data-mailyes="${i}" data-own>I Turned It Down</button>` : ""}<button class="btn ghost small" data-mailno="${i}">Not Now</button></div></div></div>`; }).join("")}
     ${mailSuggest.length > 1 ? `<button class="btn ghost small" data-mailall style="margin-top:8px">Move All ${mailSuggest.length}</button>` : ""}</div>`;
 }
 async function acceptMail(m) {
   const s = saved.find(x => x.id === m.sid); if (!s) return null;
+  // The job may have moved since the card came up: a card that no longer fits just goes away.
+  if (m.to === "pulled" ? s.status === "closed" : Tailor.nextStatus(s.status, m.kind) !== m.to) { m.stale = true; toast("That job has moved since. Nothing changed."); return null; }
   const job = { ...s.job, mail: { kind: m.kind, from: m.from, ...(m.email ? { email: m.email } : {}), subject: m.subject, at: m.at, msgId: m.msgId }, mailSeen: [...(s.job.mailSeen || []), m.msgId].slice(-20) };
-  if (m.to === "pulled") job.outcome = { kind: "withdrawn", at: isoDay(0, m.at) };
+  // An offer can still close here, but only as one the person turned down or the company pulled. Accepted ones say so too.
+  if (m.to === "pulled") job.outcome = { kind: m.own ? "declined" : "withdrawn", at: isoDay(0, m.at), ...(s.status !== "offer" ? { from: s.status } : {}) };
+  if (m.own) job.mail.kind = "closed";
   const patch = { status: m.to === "pulled" ? "closed" : m.to, job, updated_at: new Date().toISOString(), ...(m.to === "applied" && !s.follow_up ? { follow_up: isoDay(7) } : {}) };
   const { data, error } = await sb.from("saved_jobs").update(patch).eq("id", s.id).select().single();
   if (error) { toast(error.message); return null; }
@@ -1910,10 +1953,14 @@ document.addEventListener("click", async e => {
   const pick = y ? [mailSuggest[+y.dataset.mailyes]] : n ? [mailSuggest[+n.dataset.mailno]] : [...mailSuggest];
   mailSuggest = mailSuggest.filter(m => !pick.includes(m));
   if (n) { await skipMail(pick[0]); renderMine(); return; }
+  if (y) pick[0].own = "own" in y.dataset;
+  const took = pick.map(m => saved.find(x => x.id === m.sid)).find(x => outcomeOf(x)?.kind === "accepted"), done = [];
   let big = null;
-  for (const m of pick) { const d = await acceptMail(m); if (d && (m.to === "offer" || (m.to === "interview" && !big))) big = [m.to, d]; }
+  for (const m of pick) { const d = await acceptMail(m); if (d) done.push(m); if (d && (m.to === "offer" || (m.to === "interview" && !big))) big = [m.to, d]; }
+  mailSuggest = [...pick.filter(m => !done.includes(m) && !m.stale), ...mailSuggest];   // one that didn't save stays up to try again
   renderMine(); renderMatches();
-  toast(pick.length === 1 ? pick[0].to === "pulled" ? "Marked They Pulled It. It's in Closed." : `Moved to ${STAGE_WORD[pick[0].to]}.` : `Moved ${pick.length} jobs.`);
+  if (done.length) toast(pick.length > 1 ? `Moved ${done.length} of ${pick.length} jobs.` : pick[0].to === "pulled" ? `Marked ${OUTCOME[pick[0].own ? "declined" : "withdrawn"]}. It's in Closed.` : `Moved to ${STAGE_WORD[pick[0].to]}.`);
+  if (took && outcomeOf(saved.find(x => x.id === took.id))?.kind !== "accepted") askReopen(took);
   if (big) celebrate(big[0], big[1]);
 });
 document.addEventListener("click", async e => {
@@ -2050,7 +2097,7 @@ document.addEventListener("click", e => {
 });
 $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet" || e.target.closest("[data-close]")) closeSheet(); });
 document.addEventListener("keydown", e => {
-  const ask = e.key === "Escape" && document.querySelector('.party [data-ended=""]'); if (ask) { ask.click(); return; }   // the question on top closes first
+  const ask = e.key === "Escape" && document.querySelector(".party [data-safe]"); if (ask) { ask.click(); return; }   // the question on top closes first
   if (e.key === "Escape" && !$("#sheet").classList.contains("hidden")) closeSheet();
   const o = e.target.closest?.('[data-open][role="button"]'); if (o && e.target === o && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openSheet(o.dataset.open); }
 });
