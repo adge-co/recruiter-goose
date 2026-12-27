@@ -622,7 +622,8 @@ if (part("offers")) {
     await page.locator('#sheetBody [data-outcome="off4"][data-val="accepted"]').dblclick();
     await page.waitForSelector(".takeover.told .tk-done");
     assert.equal(await page.locator(".takeover").count(), 1, "a double tap plays it once");
-    await page.click(".takeover .tk-done");
+    assert.ok(await page.evaluate(() => document.querySelector("#sheet").inert && document.querySelector("main").inert), "nothing behind the takeover can be reached");
+    await page.keyboard.press("Escape");
     await page.waitForSelector("[data-othersyes]");
     await page.evaluate(() => { window.__fail = 1; });
     await page.click("[data-othersyes]");
@@ -666,12 +667,15 @@ if (part("offers")) {
     await paste("off1", "Sorry you decided to decline. Another candidate has been selected for the Ridgeline Interiors job.");
     await page.waitForTimeout(400);
     await shot(page, "phone-light-offer-whose-no");
+    assert.equal(await page.locator("#mineBody [data-mailall]").count(), 0);
     await page.click("#mineBody [data-own]");
     await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").job.outcome?.kind === "declined");
     await page.click("#mineBody details summary").catch(() => {});
     await page.locator('#mineBody .rows [data-open="gh:ridgelineinteriors:1"]').click();
     await page.click('#sheetBody [data-occlear="off1"]');
     await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").status === "offer");
+    assert.equal((await row("off1")).job.mail, undefined, "Undo takes the email's note with it");
+    assert.equal(await page.locator("[inert]").count(), 0, "nothing is left covered");
     await page.click("#sheet [data-close]");
     await page.locator('#mineBody .rows [data-open="gh:buildco:4"]').click();
     await page.click('#sheetBody [data-status="off4"][data-val="offer"]');

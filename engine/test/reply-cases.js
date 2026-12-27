@@ -654,6 +654,9 @@ export const CASES = [
   ["offer", "", "We're happy to extend a conditional offer. Should the drug test come back positive the offer is void."],
   ["offer", "", "Sorry for the delay, your offer was held up in legal but it's signed now. Please accept the offer in Workday."],
   ["offer", "", "We are delighted to offer you the role. Providing false information will cause this offer to be withdrawn."],
+  ["pulled", "", "The new folks aren't honoring the offer we gave you. I'm sorry."],
+  ["offer", "", "I want to confirm our verbal offer of $58,000 for the Estimator job. A failed screen means the offer is rescinded."],
+  [null, "", "This confirms that you have declined our offer of employment. We wish you well."],
 ];
 
 // These say an offer is off, or sound like it, but the company didn't pull it: mostly answers to the person's own no.
@@ -679,4 +682,10 @@ export const NOT_PULLED = [
   ["", "We hate to lose you! I've cancelled the offer like we talked about. Enjoy the new gig."],
   ["", "No, the offer isn't being pulled, we just need another week."],
   ["", "Another applicant's offer was rescinded and we'd love to talk with you Friday at 1pm about the role."],
+  ["", "Sorry to hear that, but I get it. I'll go ahead and pull the offer."],
+  ["", "Totally understand wanting to stay close to home. We'll cancel the offer letter."],
+  ["", "Thanks for being upfront about taking the job at the other yard. We'll rescind the offer letter."],
+  ["", "Per your email this morning, your offer has been withdrawn."],
+  ["", "Since you're passing, we're pulling the offer."],
+  ["", "We received your message declining the position. Your offer has been cancelled."],
 ];

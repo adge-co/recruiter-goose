@@ -982,7 +982,7 @@ function jobCard(j, s) {
 const longDay = iso => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 function trackBox(s) {
   const m = s.job?.mail;
-  return `${m ? `<div class="verdict ${["closed", "pulled"].includes(m.kind) ? "" : "real"}" style="margin-bottom:12px"><b>${MAIL_WORD[m.kind]}${String(m.msgId || "").startsWith("paste-") ? "" : " in Gmail"}</b><p>${esc(m.from || "Pasted")}, ${shortDay(m.at)}${m.subject ? `: “${esc(m.subject)}”` : ""}</p></div>` : ""}<div class="track">
+  return `${m ? `<div class="verdict ${["closed", "pulled", "said"].includes(m.kind) ? "" : "real"}" style="margin-bottom:12px"><b>${MAIL_WORD[m.kind]}${String(m.msgId || "").startsWith("paste-") ? "" : " in Gmail"}</b><p>${esc(m.from || "Pasted")}, ${shortDay(m.at)}${m.subject ? `: “${esc(m.subject)}”` : ""}</p></div>` : ""}<div class="track">
     <div><div class="statusseg" role="radiogroup" aria-label="Where It Stands">${STATUS.map(([v, l]) => `<button type="button" role="radio" aria-checked="${s.status === v}" class="${s.status === v ? "on" : ""}" data-status="${s.id}" data-val="${v}">${l}</button>`).join("")}</div></div>
     ${["interview", "offer"].includes(s.status) || s.job.interviewAt ? `<div><label class="tl" for="iv-${s.id}">Interview</label><div class="fuline"><input type="datetime-local" id="iv-${s.id}" data-ivat="${s.id}" value="${esc(s.job.interviewAt || "")}">${s.job.interviewAt ? `<button type="button" class="chip" data-ics="${s.id}">Add to Calendar</button>` : ""}</div></div>` : ""}
     <div><span class="tl">Follow Up</span><div class="fuline">${s.follow_up ? `<span class="when" data-fuwhen="${s.id}">${longDay(s.follow_up)}</span>` : ""}${[[3, "In 3 Days"], [7, "In a Week"], [14, "In 2 Weeks"]].map(([n, l]) => `<button type="button" class="chip" data-follow="${s.id}" data-days="${n}">${l}</button>`).join("")}${s.follow_up ? `<button type="button" class="chip" data-follow="${s.id}" data-days="">Clear</button>` : ""}</div></div>
@@ -1432,7 +1432,7 @@ document.addEventListener("click", async e => {
 // an open Offer, or the earlier stage when a pulled offer was the first they'd heard of one.
 async function setOutcome(s, outcome, back) {
   const job = { ...s.job }, from = back || job.outcome?.from || "offer";
-  if (outcome) job.outcome = outcome; else { delete job.outcome; if (job.mail?.kind === "pulled") delete job.mail; }
+  if (outcome) job.outcome = outcome; else { delete job.outcome; if (job.mail?.kind === "pulled" || job.mail?.own) delete job.mail; }
   const { data, error } = await sb.from("saved_jobs").update({ job, status: !outcome ? from : outcome.kind === "accepted" ? "offer" : "closed", updated_at: new Date().toISOString() }).eq("id", s.id).select().single();
   if (error) { toast(error.message); return null; }
   saved = saved.map(x => x.id === s.id ? data : x);
@@ -1448,7 +1448,7 @@ async function acceptOffer(s) {
     const was = saved.find(x => x.id !== s.id && outcomeOf(x)?.kind === "accepted"), wasO = outcomeOf(was);
     if (was && !await setOutcome(was, null)) return;
     const data = await setOutcome(s, { kind: "accepted", at: isoDay() });
-    if (!data && was) await setOutcome(was, wasO);
+    if (!data && was && !await setOutcome(was, wasO)) toast(`Nothing saved. ${was.job.company} is an open offer again, so mark it Accepted once you're back online.`);
     if (data && was) for (const x of turnedDownFor(was)) await setOutcome(x, { ...x.job.outcome, for: s.id });   // still turned down, now for this one
     renderMine(); renderMatches();
     if (!data) return;
@@ -1460,13 +1460,21 @@ async function acceptOffer(s) {
 // A question over the page: the rest can't be reached until it's answered, Escape gives the safe answer (data-safe), and
 // focus starts there and goes back where it was.
 function askCard(html) {
-  const div = document.createElement("div"), had = document.activeElement, under = [...document.body.children].filter(x => !x.inert && x.id !== "toast");
+  const div = document.createElement("div"), uncover = cover();
   div.className = "party"; div.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-labelledby="askH">${html}</div>`;
-  under.forEach(x => x.inert = true);
   document.body.appendChild(div); div.querySelector("[data-safe]").focus();
   const buttons = off => div.querySelectorAll("button").forEach(b => b.disabled = off);
   return { div, busy: () => buttons(true), again: () => { buttons(false); div.querySelector("[data-safe]").focus(); },
-    close() { div.remove(); under.forEach(x => x.inert = false); if (had?.isConnected) had.focus(); } };
+    close() { div.remove(); uncover(); } };
+}
+// Whatever sits over the page takes it over: nothing behind can be tabbed to. Undoing it puts focus back where it was, or on
+// the open job (or the tab they're on) when that button was redrawn meanwhile.
+function cover() {
+  const had = document.activeElement, under = [...document.body.children].filter(x => !x.inert && !["toast", "confetti"].includes(x.id));
+  under.forEach(x => x.inert = true);
+  return () => { under.forEach(x => x.inert = false);
+    setTimeout(() => { if (document.activeElement !== document.body) return;
+      (had !== document.body && had?.isConnected ? had : $("#sheet").classList.contains("hidden") ? document.querySelector(".tab.on") : $("#sheet [data-close]"))?.focus({ preventScroll: true }); }, 0); };
 }
 const jobList = list => `<ul class="olist">${list.map(x => `<li><b>${esc(x.job.company)}</b><span>${esc(x.job.title)}</span></li>`).join("")}</ul>`;
 const turnedDownFor = s => saved.filter(x => x.job?.outcome?.for === s.id);   // the offers turned down when this one was taken
@@ -1563,12 +1571,13 @@ document.addEventListener("click", async e => {
 function celebrate(kind, s, done) {
   if (kind === "hired") return hired(s, done);
   const applied = searchStats().applied;
-  const div = document.createElement("div"); div.className = "party";
+  const div = document.createElement("div"); div.className = "party"; div.setAttribute("role", "dialog"); div.setAttribute("aria-modal", "true"); div.setAttribute("aria-label", kind === "offer" ? "You Got an Offer" : "Interview Set");
   div.innerHTML = kind === "offer"
-    ? `<div class="card"><img class="mascot" src="img/cheer.webp" alt=""><div class="big" id="countUp">0</div><p class="hint" style="margin:0 0 6px">${applied === 1 ? "application" : "applications"} sent to get here</p><h1>You Got an Offer!</h1><p>${esc(s.job.title)} at ${esc(s.job.company)}. Honk honk.</p><button class="btn wide">Back to My Jobs</button></div>`
-    : `<div class="card"><img class="mascot" src="img/cheer.webp" alt=""><h1>Interview Set!</h1><p>${esc(s.job.title)} at ${esc(s.job.company)}. Go get 'em.</p><button class="btn wide">Let's Go</button></div>`;
-  div.querySelector("button").onclick = () => { div.remove(); $("#confetti").classList.add("hidden"); };
-  document.body.appendChild(div);
+    ? `<div class="card"><img class="mascot" src="img/cheer.webp" alt=""><div class="big" id="countUp">0</div><p class="hint" style="margin:0 0 6px">${applied === 1 ? "application" : "applications"} sent to get here</p><h1>You Got an Offer!</h1><p>${esc(s.job.title)} at ${esc(s.job.company)}. Honk honk.</p><button class="btn wide" data-safe>Back to My Jobs</button></div>`
+    : `<div class="card"><img class="mascot" src="img/cheer.webp" alt=""><h1>Interview Set!</h1><p>${esc(s.job.title)} at ${esc(s.job.company)}. Go get 'em.</p><button class="btn wide" data-safe>Let's Go</button></div>`;
+  const uncover = cover();
+  div.querySelector("button").onclick = () => { div.remove(); uncover(); $("#confetti").classList.add("hidden"); };
+  document.body.appendChild(div); div.querySelector("button").focus();
   if (kind === "offer") { let n = 0; const el = div.querySelector("#countUp"); const t = setInterval(() => { el.textContent = ++n; if (n >= Math.max(1, applied)) clearInterval(t); }, Math.max(30, 900 / Math.max(1, applied))); confetti(); }
 }
 // The tier-4 moment: a full-screen takeover. The count climbs, then flash, confetti and buzz land together,
@@ -1586,9 +1595,10 @@ function hired(s, done) {
       <p>${[offers > 1 ? `${offers} offers` : "", days ? `${days} ${days === 1 ? "day" : "days"} from your first application` : ""].filter(Boolean).join(" · ")}</p></div>
     <img class="tk-goose" src="img/cheer.webp" alt="The goose, cheering">
     <button class="btn wide tk-done">Back to My Jobs</button></div>`;
+  const uncover = cover();
   document.body.appendChild(div);
   document.body.classList.add("tk-on");
-  const end = () => { div.remove(); document.body.classList.remove("tk-on"); $("#confetti").classList.add("hidden"); done?.(); };
+  const end = () => { div.remove(); uncover(); document.body.classList.remove("tk-on"); $("#confetti").classList.add("hidden"); done?.(); };
   div.querySelector(".tk-done").onclick = end;
   if (calm) { div.classList.add("hit", "told"); div.querySelector(".tk-done").focus(); return; }
   requestAnimationFrame(() => div.classList.add("in"));
@@ -1849,7 +1859,7 @@ document.addEventListener("click", e => {
 // ---------- Gmail: drafts with the PDF, and replies that move a job along ----------
 // The browser gets a short-lived Google token and talks to Gmail directly. Off until the app has a Google client ID.
 const GOOGLE_CLIENT_ID = window.RG_GOOGLE_CLIENT_ID || "";
-const MAIL_WORD = { applied: "They Got Your Application", interview: "Interview Request", offer: "Offer", closed: "They Said No", pulled: "They Pulled the Offer" };
+const MAIL_WORD = { applied: "They Got Your Application", interview: "Interview Request", offer: "Offer", closed: "They Said No", pulled: "They Pulled the Offer", said: "They Got Your Answer" };
 const gmail = {
   id: () => GOOGLE_CLIENT_ID,
   token: null,
@@ -1922,12 +1932,15 @@ async function checkReplies(quiet) {
   else if (!quiet) toast("No new replies from your companies.");
 }
 const STAGE_WORD = { applied: "Applied", interview: "Interviewing", offer: "Offer", closed: "Closed", pulled: "Closed" };
+// An open offer that ended by email: the wording can't always tell whose no it was, so the person says, one at a time.
+const whose = m => m.to === "pulled" && saved.find(x => x.id === m.sid)?.status === "offer";
 function mailCards() {
   if (!mailSuggest.length) return "";
+  const sweep = mailSuggest.filter(m => !whose(m));
   return `<div class="today">${mailSuggest.map((m, i) => { const s = saved.find(x => x.id === m.sid); if (!s) return "";
     return `<div class="nudge go mailnudge"><div class="ni">${I.send}</div><div><b>${esc(s.job.title)} at ${esc(s.job.company)}</b><span>${m.from ? `${esc(m.from)} wrote` : "You pasted"} ${shortDay(m.at)}${m.subject ? `: “${esc(m.subject)}${/[.!?]$/.test(m.subject) ? "" : "."}”` : ":"} ${esc(m.snippet)}</span>
-      <div class="btnrow" style="margin-top:8px"><button class="btn small" data-mailyes="${i}">${m.to === "pulled" ? "They Pulled It" : `Move to ${STAGE_WORD[m.to]}`}</button>${m.to === "pulled" && s.status === "offer" ? `<button class="btn ghost small" data-mailyes="${i}" data-own>I Turned It Down</button>` : ""}<button class="btn ghost small" data-mailno="${i}">Not Now</button></div></div></div>`; }).join("")}
-    ${mailSuggest.length > 1 ? `<button class="btn ghost small" data-mailall style="margin-top:8px">Move All ${mailSuggest.length}</button>` : ""}</div>`;
+      <div class="btnrow" style="margin-top:8px"><button class="btn ${whose(m) ? "ghost " : ""}small" data-mailyes="${i}">${m.to === "pulled" ? "They Pulled It" : `Move to ${STAGE_WORD[m.to]}`}</button>${whose(m) ? `<button class="btn ghost small" data-mailyes="${i}" data-own>I Turned It Down</button>` : ""}<button class="btn ghost small" data-mailno="${i}">Not Now</button></div></div></div>`; }).join("")}
+    ${sweep.length > 1 ? `<button class="btn ghost small" data-mailall style="margin-top:8px">Move All ${sweep.length}</button>` : ""}</div>`;
 }
 async function acceptMail(m) {
   const s = saved.find(x => x.id === m.sid); if (!s) return null;
@@ -1936,7 +1949,7 @@ async function acceptMail(m) {
   const job = { ...s.job, mail: { kind: m.kind, from: m.from, ...(m.email ? { email: m.email } : {}), subject: m.subject, at: m.at, msgId: m.msgId }, mailSeen: [...(s.job.mailSeen || []), m.msgId].slice(-20) };
   // An offer can still close here, but only as one the person turned down or the company pulled. Accepted ones say so too.
   if (m.to === "pulled") job.outcome = { kind: m.own ? "declined" : "withdrawn", at: isoDay(0, m.at), ...(s.status !== "offer" ? { from: s.status } : {}) };
-  if (m.own) job.mail.kind = "closed";
+  if (m.own) Object.assign(job.mail, { kind: "said", own: true });
   const patch = { status: m.to === "pulled" ? "closed" : m.to, job, updated_at: new Date().toISOString(), ...(m.to === "applied" && !s.follow_up ? { follow_up: isoDay(7) } : {}) };
   const { data, error } = await sb.from("saved_jobs").update(patch).eq("id", s.id).select().single();
   if (error) { toast(error.message); return null; }
@@ -1950,7 +1963,7 @@ async function skipMail(m) {   // remembered so the same email isn't suggested a
 document.addEventListener("click", async e => {
   const y = e.target.closest("[data-mailyes]"), n = e.target.closest("[data-mailno]"), all = e.target.closest("[data-mailall]");
   if (!y && !n && !all) return;
-  const pick = y ? [mailSuggest[+y.dataset.mailyes]] : n ? [mailSuggest[+n.dataset.mailno]] : [...mailSuggest];
+  const pick = y ? [mailSuggest[+y.dataset.mailyes]] : n ? [mailSuggest[+n.dataset.mailno]] : mailSuggest.filter(m => !whose(m));
   mailSuggest = mailSuggest.filter(m => !pick.includes(m));
   if (n) { await skipMail(pick[0]); renderMine(); return; }
   if (y) pick[0].own = "own" in y.dataset;
@@ -2097,7 +2110,8 @@ document.addEventListener("click", e => {
 });
 $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet" || e.target.closest("[data-close]")) closeSheet(); });
 document.addEventListener("keydown", e => {
-  const ask = e.key === "Escape" && document.querySelector(".party [data-safe]"); if (ask) { ask.click(); return; }   // the question on top closes first
+  const over = e.key === "Escape" && document.querySelector(".party, .takeover");
+  if (over) { if (over.matches(".party, .told")) over.querySelector("[data-safe], .tk-done").click(); return; }   // the question on top closes first
   if (e.key === "Escape" && !$("#sheet").classList.contains("hidden")) closeSheet();
   const o = e.target.closest?.('[data-open][role="button"]'); if (o && e.target === o && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openSheet(o.dataset.open); }
 });
