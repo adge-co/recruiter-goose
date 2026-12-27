@@ -107,6 +107,9 @@ test("a reply moves a job forward, a clear no closes it, and nothing moves backw
   assert.equal(T.nextStatus("interview", "applied"), null);
   assert.equal(T.nextStatus("interview", "closed"), "closed");
   assert.equal(T.nextStatus("offer", "closed"), null);
+  assert.equal(T.nextStatus("offer", "pulled"), "pulled");
+  assert.equal(T.nextStatus("interview", "pulled"), "pulled");
+  assert.equal(T.nextStatus("closed", "pulled"), null);
   assert.equal(T.nextStatus("saved", null), null);
 });
 
