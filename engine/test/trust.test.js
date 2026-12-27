@@ -8,6 +8,7 @@ import { match, verify, checkJob, signature } from "../src/match.js";
 
 const NOW = Date.parse("2026-10-24T12:00:00Z");
 const ago = n => new Date(NOW - n * 864e5).toISOString();
+const recent = n => new Date(Date.now() - n * 864e5).toISOString();   // for match(), which reads the real clock
 const LONG = "You will onboard general contractors onto our platform, run training sessions, and work with the implementation team every day. ".repeat(5);
 
 test("a fresh company-board posting with pay looks real", () => {
@@ -90,11 +91,11 @@ test("the search attaches a posting check, knockouts and history to each job", a
     remotive: async () => [], jobicy: async () => [], themuse: async () => [],
     companyBoards: async () => ({ jobs: [
       { id: "gh:acme:1", title: "Implementation Specialist", company: "Acme Build", location: "Remote - US", remote: true, payMin: 85000, payMax: 100000,
-        postedAt: ago(1), firstPublished: ago(1), applyUrl: "https://boards.greenhouse.io/acme/jobs/1", description: LONG + " OSHA 30 preferred.", source: "Company Site", industries: ["construction-tech"] },
+        postedAt: recent(1), firstPublished: recent(1), applyUrl: "https://boards.greenhouse.io/acme/jobs/1", description: LONG + " OSHA 30 preferred.", source: "Company Site", industries: ["construction-tech"] },
     ], errors: [] }),
   };
   const calls = [];
-  const store = { record: async rows => { calls.push(rows); return { "gh:acme:1": { firstSeen: ago(1), lastSeen: ago(0), timesSeen: 3, reposts: 1, repostFirstSeen: ago(60) } }; } };
+  const store = { record: async rows => { calls.push(rows); return { "gh:acme:1": { firstSeen: recent(1), lastSeen: recent(0), timesSeen: 3, reposts: 1, repostFirstSeen: recent(60) } }; } };
   const out = await match({ pastTitles: ["Estimator"], years: 6, skills: ["takeoffs"], industries: ["construction-tech"], wants: { roles: ["implementation"], remote: true } }, {}, sources, store);
   const j = out.jobs[0];
   assert.equal(calls[0][0].id, "gh:acme:1");
@@ -107,7 +108,7 @@ test("the search attaches a posting check, knockouts and history to each job", a
 
 test("a broken history store never breaks the search", async () => {
   const sources = { remotive: async () => [], jobicy: async () => [], themuse: async () => [],
-    companyBoards: async () => ({ jobs: [{ id: "gh:acme:2", title: "Implementation Manager", company: "Acme", location: "Remote", remote: true, postedAt: ago(1), applyUrl: "https://x.io/2", description: LONG, source: "Company Site", industries: ["construction-tech"] }], errors: [] }) };
+    companyBoards: async () => ({ jobs: [{ id: "gh:acme:2", title: "Implementation Manager", company: "Acme", location: "Remote", remote: true, postedAt: recent(1), applyUrl: "https://x.io/2", description: LONG, source: "Company Site", industries: ["construction-tech"] }], errors: [] }) };
   const out = await match({ pastTitles: ["Estimator"], industries: ["construction-tech"], wants: { roles: ["implementation"], remote: true } }, {}, sources, { record: async () => { throw new Error("down"); } });
   assert.equal(out.jobs.length, 1);
   assert.ok(out.sources.some(s => s.name === "Posting history" && !s.ok));

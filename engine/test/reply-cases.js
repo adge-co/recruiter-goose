@@ -550,4 +550,22 @@ export const CASES = [
   ["offer","","We cannot wait to have you on board! We'd like to offer you the Buyer position at $60,000."],
   ["interview","","Unfortunately I can't make our call today. Can we reschedule your phone interview to tomorrow at 3pm?"],
   ["closed","","Sorry, we can't offer you the job."],
+
+  // An offer taken back (12-26-2026). These all say "offer", and used to read as one.
+  ["pulled","Your offer","We regret to inform you that we are rescinding our offer of employment for the Project Manager role."],
+  ["pulled","Your offer","Unfortunately we have to rescind your offer due to budget cuts."],
+  ["pulled","Offer update","We are withdrawing the offer extended to you on November 3."],
+  ["pulled","Your offer","Due to a hiring freeze, we are no longer able to honor your offer. I'm so sorry."],
+  ["pulled","","Marcus, bad news. Corporate put a freeze on hiring and the offer is off the table."],
+  ["pulled","","We have to pull the offer. The position was eliminated."],
+  ["pulled","","The job offer we sent you has been revoked."],
+  ["pulled","","We need to take back our offer, the client cancelled the contract."],
+  ["pulled","Offer Letter - Estimator","Hi Dana,\n\nI'm sorry to share that we won't be able to move forward with your offer. The project we were hiring for was cancelled.\n\nThank you,\nHR"],
+  ["pulled","","I hate to do this but we're pulling the offer, the owner decided to keep the current guy."],
+  ["pulled","Rescission of Offer","Dear Ms. Ortiz, this letter confirms that the conditional offer of employment dated 11/12 has been formally withdrawn."],
+  // Still an offer: fine print, a better number, or "pulling together" the letter
+  ["offer","Your Offer Letter","We are pleased to offer you the position of Buyer at $68,000. This offer is contingent upon a background check, and we may rescind this offer if the results are not satisfactory."],
+  ["offer","Offer of Employment","Congratulations! We'd like to offer you the Estimator role. This offer will be withdrawn if not accepted by Friday."],
+  ["offer","Revised offer","We're withdrawing the previous offer and sending you a revised offer at $82,000."],
+  ["offer","","Good talking today. We're pulling together your offer letter and you'll have it tomorrow."],
 ];

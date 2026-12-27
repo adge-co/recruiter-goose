@@ -458,11 +458,20 @@
   const OFFER = new RegExp([
     // the day-one paperwork, a pay rate they're ready to pay, and Spanish offers
     "\\b(make|extend|extending|making)( \\w+)? an offer|came back with an offer|\\bcongrat\\w*[^.?!]{0,20}\\bon the offer|\\byour start date (is|will be)|\\bstart you at\\b|\\bstarting you at\\b|excited to have you (join|on)|\\bnew hire (packet|paperwork|orientation|forms)|\\b(your )?first day (is|will be|on|at|starts)\\b|\\b(we can do|we can pay|we'?ll pay|we will pay) \\$\\d|\\b(we'?d|we would) love to have you( on (board|the team)| join)?[.!,]|\\bofrecer(le|te) el puesto|\\bcarta de oferta|\\boferta de (empleo|trabajo)\\b",
-    "\\boffer (letter|of employment|packet)|\\b(formal|conditional|contingent|verbal|written|job|employment) offer|your offer\\b|sign (your|the) offer|accept (the|our|this) offer",
+    "\\boffer (letter|of employment|packet)|\\b(formal|conditional|contingent|verbal|written|job|employment) offer|your offer\\b|sign (your|the) offer|accept (the|our|this) offer|\\b(revised|updated) offer\\b",
     // "offer you the position", never "offer you an interview" or "offer you a lunch"
     "\\b(offer|offering|extend|extending)( to)? you (the |a |an |our )?([\\w$/,-]+ ){0,4}(position|role|job|spot|opportunity to join)|\\b(extend|extending|make|making) (you )?an offer|\\bmake you an offer",
     "\\b(like|wants?|love|going|ready|decided) to hire you|hire you (as|for|on)|\\bwe want you\\b|want you (on|as|for|to join)|offer in writing|terms of (this|the|your) offer|you'?re hired|you got the (job|position|spot)|(job|position|role|spot) is yours|want you (as|on|for) (our|the)|bring you on( board)?\\b|welcome (aboard|to the team)",
   ].join("|"));
+  // An offer taken back. Read before the offer words, since these emails say "your offer" too. An offer letter's own fine print
+  // ("we may rescind this offer if…"), a better offer replacing the first, and the person's own no are not this.
+  const THE_OFFER = "( (back|the|our|your|this|that|job|employment|formal|verbal|written|conditional|contingent|previous|previously|extended|earlier|initial))* offer\\b";
+  const PULLED = new RegExp([
+    `(?<!\\b(not|never|won't|isn't|aren't|don't|didn't) )\\b(rescind(ing|ed)?|revok(e|ing|ed)|withdraw(ing|n)?|withdrew|retract(ing|ed)?|cancel(l?ing|l?ed)?|pull(ing|ed)?|tak(e|ing) back|took back)${THE_OFFER}`,
+    "\\boffer\\b[^.?!]{0,60}\\b(is|was|been|being|be) (now |formally |officially )?(rescinded|revoked|withdrawn|retracted|pulled|cancell?ed|off the table|no longer (valid|available|on the table))",
+    `\\b(no longer|unable to|not able to|can'?t|cannot|not be|won'?t be)\\b[^.?!]{0,25}\\b(honor|(mov(e|ing) forward|proceed(ing)?|go(ing)? (ahead|forward|through)) with)${THE_OFFER}`,
+  ].join("|"));
+  const NOT_PULLED = /\b(if|unless|may|might|could|reserves?|subject to|contingent (on|upon)|until|expires?)\b|\b(revised|updated|new|corrected|better|another) offer|(another|other|different) (candidate|applicant)|\b(per|at|as) (your request|you (asked|requested))|\byou (declined|turned)/;
   const FORM = /\b(if (you are|you're) (selected|chosen|not selected|a (good |strong )?(fit|match))|if your (qualifications|experience|background|skills|application)|if we (would|'d|decide|feel|determine|think|need|have|find|wish)|should (your|you|we|there)\b|(candidates|applicants|those) (selected|chosen|we select)|if (another|other) (candidate|applicant|position|opening|role)|(selected|qualified|top|shortlisted) (candidates|applicants)|if there (is|'s) a (fit|match)|only (candidates|applicants|those)|due to (the )?(high |large )?(volume|number)|unable to respond|can'?t respond to|reach out if|in touch with the candidates|will be in touch with|contact you if|keep your (resume|info|information) on file|kept on file)/;
   const ASK = new RegExp([
     "\\b(schedule|set up|arrange|book|pick|grab|select|choose)\\b[^.?!]{0,30}\\b(time|call|interview|phone screen|screen|video|chat|meeting|conversation|slot)",
@@ -503,6 +512,7 @@
     const sents = t.split(/(?<=[.!?])\s+|\n/).map(x => x.trim()).filter(x => x.trim() && (!HOURS.test(x) || /\b(interview|reschedul|move your)/.test(x)) && !NOISE.test(x));
     const firm = sents.filter(x => !FORM.test(x)).join(" "), said = sents.join(" ");
     const about = ABOUT_A_JOB.test(said);
+    if (sents.some(x => PULLED.test(x) && !NOT_PULLED.test(x))) return "pulled";
     if (NO.test(firm) || sents.some(x => /^(no|not) (at this time|right now|for now)\b/.test(x))) return "closed";   // "Not at this time, but we'll keep your resume on file"   // first: "we won't be able to offer you the position" is a no
     if (/\b(on hold|hold off on (filling|hiring|the)|paus(e|ed|ing) (hiring|the search|this search|the role))\b/.test(said)) return null;   // paused, not closed: it may reopen
     if (OFFER.test(firm) && !/\boffer you (an? |the )?(interview|call|lunch|meal|time)/.test(firm)) return "offer";
@@ -514,8 +524,9 @@
     return null;
   }
   const ORDER = ["saved", "applied", "interview", "offer"];
-  // Moves forward only, except a clear no, which closes it.
-  const nextStatus = (now, kind) => !kind ? null : kind === "closed" ? (now === "closed" || now === "offer" ? null : "closed")
+  // Moves forward only, except a clear no, which closes it. A pulled offer closes an offer too; a plain no doesn't, since it
+  // can be the company answering the person's own no.
+  const nextStatus = (now, kind) => !kind ? null : kind === "pulled" ? (now === "closed" ? null : "pulled") : kind === "closed" ? (now === "closed" || now === "offer" ? null : "closed")
     : ORDER.indexOf(kind) > ORDER.indexOf(now) && now !== "closed" ? kind : null;
   const gmailQuery = (job, since) => `"${String(job.company).replace(/"/g, "")}" -from:me -in:chats${since ? " after:" + since.slice(0, 10).replace(/-/g, "/") : " newer_than:90d"}`;
 

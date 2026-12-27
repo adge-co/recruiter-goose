@@ -425,6 +425,7 @@ table.cmp{border-collapse:separate;border-spacing:0;font-size:14.5px;min-width:1
 .ocsaid{margin:10px 0 0}
 .olist{list-style:none;padding:0;margin:14px 0;display:grid;gap:8px;text-align:left}
 .olist li{display:grid;gap:2px;padding:10px 14px;border-radius:12px;background:var(--raise)}
+.ended{display:grid;gap:10px;justify-items:center}.ended .linkbtn{min-height:44px}
 .olist li span{color:var(--muted);font-size:14px}
 /* Hired: the whole screen belongs to the moment. */
 body.tk-on main,body.tk-on header,body.tk-on #sheet{transform:scale(.94);filter:blur(4px);transition:transform .3s ease,filter .3s ease}
@@ -981,7 +982,7 @@ function jobCard(j, s) {
 const longDay = iso => new Date(iso + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
 function trackBox(s) {
   const m = s.job?.mail;
-  return `${m ? `<div class="verdict ${m.kind === "closed" ? "" : "real"}" style="margin-bottom:12px"><b>${MAIL_WORD[m.kind]}${String(m.msgId || "").startsWith("paste-") ? "" : " in Gmail"}</b><p>${esc(m.from || "Pasted")}, ${shortDay(m.at)}${m.subject ? `: “${esc(m.subject)}”` : ""}</p></div>` : ""}<div class="track">
+  return `${m ? `<div class="verdict ${["closed", "pulled"].includes(m.kind) ? "" : "real"}" style="margin-bottom:12px"><b>${MAIL_WORD[m.kind]}${String(m.msgId || "").startsWith("paste-") ? "" : " in Gmail"}</b><p>${esc(m.from || "Pasted")}, ${shortDay(m.at)}${m.subject ? `: “${esc(m.subject)}”` : ""}</p></div>` : ""}<div class="track">
     <div><div class="statusseg" role="radiogroup" aria-label="Where It Stands">${STATUS.map(([v, l]) => `<button type="button" role="radio" aria-checked="${s.status === v}" class="${s.status === v ? "on" : ""}" data-status="${s.id}" data-val="${v}">${l}</button>`).join("")}</div></div>
     ${["interview", "offer"].includes(s.status) || s.job.interviewAt ? `<div><label class="tl" for="iv-${s.id}">Interview</label><div class="fuline"><input type="datetime-local" id="iv-${s.id}" data-ivat="${s.id}" value="${esc(s.job.interviewAt || "")}">${s.job.interviewAt ? `<button type="button" class="chip" data-ics="${s.id}">Add to Calendar</button>` : ""}</div></div>` : ""}
     <div><span class="tl">Follow Up</span><div class="fuline">${s.follow_up ? `<span class="when" data-fuwhen="${s.id}">${longDay(s.follow_up)}</span>` : ""}${[[3, "In 3 Days"], [7, "In a Week"], [14, "In 2 Weeks"]].map(([n, l]) => `<button type="button" class="chip" data-follow="${s.id}" data-days="${n}">${l}</button>`).join("")}${s.follow_up ? `<button type="button" class="chip" data-follow="${s.id}" data-days="">Clear</button>` : ""}</div></div>
@@ -992,6 +993,8 @@ function trackBox(s) {
 const OUTCOME = { accepted: "Accepted", declined: "I Turned It Down", withdrawn: "They Pulled It" };
 const DECLINE_WHY = ["Pay", "Location", "Benefits", "The Work", "Took Another Offer"];
 const outcomeOf = s => OUTCOME[s?.job?.outcome?.kind] ? s.job.outcome : null;
+// A job that reached an offer, however it ended. One closed before outcomes existed can still be given one.
+const hadOffer = s => s.status === "offer" || !!outcomeOf(s) || (s.status === "closed" && !!(s.job?.offerInfo || s.job?.mail?.kind === "offer"));
 const outcomeChip = s => { const o = outcomeOf(s); return o ? `<span class="pill oc-${o.kind}">${OUTCOME[o.kind]}</span>` : ""; };
 let outcomeDraft = null;   // { id, kind, reason, at } while the turned-down or pulled form is open
 function outcomeBox(s) {
@@ -1001,7 +1004,7 @@ function outcomeBox(s) {
       <label class="tl" for="ocAt">${d.kind === "declined" ? "Day You Turned It Down" : "Day They Pulled It"}</label>
       <input type="date" id="ocAt" value="${esc(d.at)}" max="${isoDay()}">
       <div class="btnrow"><button class="btn small" data-ocsave="${s.id}">Save</button><button class="btn ghost small" data-occancel>Cancel</button></div></div>`;
-  const said = o && !d ? `<p class="hint ocsaid">${OUTCOME[o.kind]}${o.at ? ` ${longDay(o.at)}` : ""}${o.reason ? `. Why: ${esc(o.reason)}` : ""}. ${o.kind === "accepted" ? `<button class="linkbtn" data-relive="${s.id}">Relive It</button> · ` : ""}<button class="linkbtn" data-occlear="${s.id}">Undo</button></p>` : "";
+  const said = o && !d ? `<p class="hint ocsaid">${OUTCOME[o.kind]}${o.at ? ` ${longDay(o.at)}` : ""}${o.reason ? `. Why: ${esc(o.reason)}` : ""}. ${o.kind === "accepted" ? `<button class="linkbtn" data-relive="${s.id}">Relive It</button> · ` : `<button class="linkbtn" data-outcome="${s.id}" data-val="${o.kind}">Edit</button> · `}<button class="linkbtn" data-occlear="${s.id}">Undo</button></p>` : "";
   return `<h3>What Happened With This Offer</h3><div class="statusseg ocseg" role="radiogroup" aria-label="What Happened With This Offer">${Object.entries(OUTCOME).map(([k, l]) =>
     `<button type="button" role="radio" aria-checked="${pick === k}" class="${pick === k ? "on" : ""}" data-outcome="${s.id}" data-val="${k}">${l}</button>`).join("")}</div>${form}${said}`;
 }
@@ -1115,10 +1118,10 @@ document.addEventListener("click", e => {
 // ---------- The search in numbers: all of it counted from My Jobs, nothing estimated ----------
 function searchStats() {
   const all = saved.filter(s => s.status !== "passed");
-  const applied = all.filter(s => s.applied_at || ["applied", "interview", "offer"].includes(s.status) || outcomeOf(s) || (s.status === "closed" && (s.job.mail || !("applied_at" in s))));
-  const heard = applied.filter(s => s.job.mail || ["interview", "offer"].includes(s.status) || outcomeOf(s));
-  const iv = applied.filter(s => ["interview", "offer"].includes(s.status) || s.job.interviewAt || outcomeOf(s) || s.job.mail?.kind === "interview");
-  const off = applied.filter(s => s.status === "offer" || outcomeOf(s) || s.job.mail?.kind === "offer");
+  const applied = all.filter(s => s.applied_at || ["applied", "interview", "offer"].includes(s.status) || hadOffer(s) || (s.status === "closed" && (s.job.mail || !("applied_at" in s))));
+  const heard = applied.filter(s => s.job.mail || s.status === "interview" || hadOffer(s));
+  const iv = applied.filter(s => s.status === "interview" || s.job.interviewAt || hadOffer(s) || s.job.mail?.kind === "interview");
+  const off = applied.filter(s => hadOffer(s) || s.job.mail?.kind === "offer");
   const first = applied.map(appliedOn).sort()[0];
   const moments = [
     first && { at: first.slice(0, 10), t: "First Application", d: (applied.find(s => appliedOn(s) === first) || {}).job?.company },
@@ -1305,6 +1308,8 @@ document.addEventListener("click", async e => {
   const before = saved.find(s => s.id === id);
   const st = stb && { value: stb.dataset.val };
   if (st && st.value === before.status) return;
+  if (st?.value === "closed" && before.status === "offer") { askOutcome(before); return; }   // an offer never just closes: which was it?
+  if (st?.value === "offer" && outcomeOf(before)) { await reopenOffer(before); return; }      // the same as Undo, not a new offer
   const patch = st ? { status: st.value } : { follow_up: fu.dataset.days ? isoDay(+fu.dataset.days) : null };
   if (st && outcomeOf(before)) { patch.job = { ...before.job }; delete patch.job.outcome; }   // moved by hand: the offer's outcome no longer holds
   if (st?.value === "applied" && before.status !== "applied" && !before.follow_up) patch.follow_up = isoDay(7);
@@ -1364,7 +1369,7 @@ function renderMine() {
 }
 
 // The few things worth doing today, quietly. Nothing turns red and nothing nags.
-const isoDay = (n = 0) => new Date(Date.now() + n * 864e5 - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
+const isoDay = (n = 0, from = Date.now()) => new Date(+new Date(from) + n * 864e5 - new Date(from).getTimezoneOffset() * 6e4).toISOString().slice(0, 10);
 const daysAgo = iso => Math.floor((Date.now() - Date.parse(iso)) / 864e5);
 function todayItems() {
   const today = isoDay(), items = [], keys = savedKeys();
@@ -1435,12 +1440,40 @@ const reSheet = s => { if (!$("#sheet").classList.contains("hidden") && $("#shee
 async function acceptOffer(s) {
   // Only one offer can be the one they took: an earlier pick goes back to an open offer.
   const was = saved.find(x => x.id !== s.id && outcomeOf(x)?.kind === "accepted");
-  if (was) await setOutcome(was, null);
   const data = await setOutcome(s, { kind: "accepted", at: isoDay() });
   if (!data) return;
+  if (was && !await setOutcome(was, null)) { await setOutcome(data, outcomeOf(s)); renderMine(); renderMatches(); reSheet(s); return; }   // never two
   renderMine(); renderMatches(); reSheet(data);
   if (was) toast(`${was.job.company} is back to an open offer.`);
   celebrate("hired", data, () => askOthers(data));
+}
+// Undo: back to an open offer. Undoing Accepted also reopens the offers that were turned down along with it.
+async function reopenOffer(s) {
+  const along = outcomeOf(s)?.kind === "accepted" ? saved.filter(x => x.job?.outcome?.for === s.id) : [];
+  const data = await setOutcome(s, null); if (!data) return;
+  let back = 0; for (const x of along) if (await setOutcome(x, null)) back++;
+  outcomeDraft = null; renderMine(); renderMatches(); reSheet(data);
+  toast(back ? `Back to an open offer, along with ${back === 1 ? "the other one" : `the other ${back}`}.` : "Back to an open offer.");
+}
+// Closed on an offer asks which way it ended, so it's never just gone. The day and the reason can be edited after.
+function askOutcome(s) {
+  const div = document.createElement("div"); div.className = "party";
+  div.innerHTML = `<div class="card" role="dialog" aria-modal="true" aria-labelledby="endedH"><h2 id="endedH">What Happened With This Offer?</h2>
+    <ul class="olist"><li><b>${esc(s.job.company)}</b><span>${esc(s.job.title)}</span></li></ul>
+    <div class="ended"><button class="btn ghost wide" data-ended="declined">${OUTCOME.declined}</button><button class="btn ghost wide" data-ended="withdrawn">${OUTCOME.withdrawn}</button>
+    <button class="linkbtn" data-ended="">${outcomeOf(s) ? "Keep It Accepted" : "Keep It Open"}</button></div></div>`;
+  document.body.appendChild(div);
+  div.addEventListener("click", async e => {
+    const b = e.target.closest("[data-ended]"); if (!b) return;
+    const kind = b.dataset.ended;
+    if (kind) {
+      div.querySelectorAll("button").forEach(x => x.disabled = true);
+      const data = await setOutcome(s, { kind, at: isoDay() });
+      if (data) { outcomeDraft = null; renderMine(); renderMatches(); reSheet(data); toast(`Marked ${OUTCOME[kind]}. It's in Closed.`); }
+    }
+    div.remove();
+  });
+  div.querySelector("[data-ended]").focus();
 }
 // After the big moment: the other open offers, turned down in one tap or left as they are.
 function askOthers(s) {
@@ -1455,7 +1488,7 @@ function askOthers(s) {
   div.querySelector("[data-othersno]").onclick = () => div.remove();
   div.querySelector("[data-othersyes]").onclick = async e => {
     e.target.disabled = true;
-    for (const x of others) await setOutcome(x, { kind: "declined", at: isoDay(), reason: "Took Another Offer" });
+    for (const x of others) await setOutcome(x, { kind: "declined", at: isoDay(), reason: "Took Another Offer", for: s.id });
     div.remove(); renderMine(); renderMatches(); reSheet(s);
     toast(`Marked ${others.length === 1 ? "1 offer" : others.length + " offers"} I Turned It Down.`);
   };
@@ -1483,9 +1516,7 @@ document.addEventListener("click", async e => {
     return;
   }
   if (t.dataset.occlear) {
-    const s = saved.find(x => x.id === t.dataset.occlear);
-    const data = await setOutcome(s, null); if (!data) return;
-    renderMine(); renderMatches(); reSheet(data); toast("Back to an open offer.");
+    await reopenOffer(saved.find(x => x.id === t.dataset.occlear));
   }
 });
 
@@ -1505,10 +1536,8 @@ function celebrate(kind, s, done) {
 // The tier-4 moment: a full-screen takeover. The count climbs, then flash, confetti and buzz land together,
 // then the headline, then the record of what it took. It waits for them; one button ends it.
 function hired(s, done) {
-  const applied = saved.filter(x => x.applied_at || ["applied", "interview", "offer"].includes(x.status) || (x.status === "closed" && !("applied_at" in x))).length || 1;
-  const firstDay = saved.filter(x => x.applied_at || ["applied", "interview", "offer"].includes(x.status)).map(appliedOn).sort()[0];
-  const days = firstDay ? Math.max(1, daysAgo(firstDay)) : 0;
-  const offers = saved.filter(x => x.status === "offer" || outcomeOf(x)).length;
+  const st = searchStats(), applied = st.applied || 1, offers = st.off;   // the same counts as Your Search in Numbers
+  const days = st.first ? Math.max(1, daysAgo(st.first)) : 0;
   const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const div = document.createElement("div"); div.className = "takeover" + (calm ? " calm" : "");
   div.setAttribute("role", "dialog"); div.setAttribute("aria-modal", "true"); div.setAttribute("aria-label", "You're Hired");
@@ -1537,7 +1566,7 @@ function hired(s, done) {
 }
 function confetti() {
   const c = $("#confetti"), x = c.getContext("2d"); c.classList.remove("hidden"); c.width = innerWidth; c.height = innerHeight;
-  const colors = ["#1f3a6b", "#1e7a46", "#e6b04f", "#f08b83", "#7da2e8"];
+  const colors = ["#2e44d9", "#4f63f0", "#8e9bff", "#e6b04f", "#c9cffb"];
   const bits = Array.from({ length: 160 }, () => ({ x: Math.random() * c.width, y: -20 - Math.random() * c.height, r: 4 + Math.random() * 5, v: 2 + Math.random() * 3, s: Math.random() * 6, col: colors[Math.random() * colors.length | 0] }));
   let f = 0; (function tick() { x.clearRect(0, 0, c.width, c.height); bits.forEach(b => { b.y += b.v; b.x += Math.sin((f + b.s * 20) / 20); x.fillStyle = b.col; x.fillRect(b.x, b.y, b.r, b.r * 1.6); }); if (++f < 260) requestAnimationFrame(tick); else c.classList.add("hidden"); })();
 }
@@ -1752,7 +1781,7 @@ document.addEventListener("click", async e => {
 // No Gmail needed: paste a company's email and it becomes the same one-tap suggestion. Read here, never sent anywhere.
 document.addEventListener("click", e => {
   if (!e.target.closest("[data-pastereply]")) return;
-  const live = saved.filter(s => ["saved", "applied", "interview"].includes(s.status));
+  const live = saved.filter(s => ["saved", "applied", "interview", "offer"].includes(s.status));
   $("#sheetBody").dataset.job = "";
   $("#sheetBody").innerHTML = `<div class="grab"><div style="min-width:0"><div class="co">My Jobs</div></div>${X_BTN}</div>
     <div class="sh-ttl">Paste a Reply</div>
@@ -1767,7 +1796,9 @@ document.addEventListener("click", e => {
   $("#prGo").onclick = () => {
     const text = $("#prText").value.trim(), pick = document.querySelector("[data-prjob].on");
     if (!pick || text.length < 20) { toast(live.length ? "Pick the job and paste the email." : "Save a job first."); return; }
-    const s = saved.find(x => x.id === pick.dataset.prjob), kind = Tailor.readReply("", text), to = Tailor.nextStatus(s.status, kind);
+    const s = saved.find(x => x.id === pick.dataset.prjob), kind = Tailor.readReply("", text);
+    // They picked this offer and pasted a no, so ask; an email found by Gmail has to say the offer itself is off.
+    const to = Tailor.nextStatus(s.status, kind) || (s.status === "offer" && kind === "closed" ? "pulled" : null);
     if (!to) { toast(kind ? "That doesn't change where this job stands." : "I couldn't tell what that email means. Move it yourself in the job."); return; }
     const subject = (text.match(/^subject:\s*(.+)$/im) || [])[1] || "";   // never quote words the company didn't write
     // Say who wrote it only when the email itself names the company; otherwise it's just the email they pasted.
@@ -1780,7 +1811,7 @@ document.addEventListener("click", e => {
 // ---------- Gmail: drafts with the PDF, and replies that move a job along ----------
 // The browser gets a short-lived Google token and talks to Gmail directly. Off until the app has a Google client ID.
 const GOOGLE_CLIENT_ID = window.RG_GOOGLE_CLIENT_ID || "";
-const MAIL_WORD = { applied: "They Got Your Application", interview: "Interview Request", offer: "Offer", closed: "They Said No" };
+const MAIL_WORD = { applied: "They Got Your Application", interview: "Interview Request", offer: "Offer", closed: "They Said No", pulled: "They Pulled the Offer" };
 const gmail = {
   id: () => GOOGLE_CLIENT_ID,
   token: null,
@@ -1821,7 +1852,7 @@ function renderGmailCard() {
 let mailSuggest = [];
 async function checkReplies(quiet) {
   // A saved job that was taken down can't get a reply; one already applied to still can.
-  const live = saved.filter(s => ["saved", "applied", "interview"].includes(s.status) && !(s.status === "saved" && s.job.goneAt));
+  const live = saved.filter(s => ["saved", "applied", "interview", "offer"].includes(s.status) && !(s.status === "saved" && s.job.goneAt));
   if (!live.length) { if (!quiet) toast("Nothing in play to check."); return; }
   const found = [];
   for (const s of live) {
@@ -1842,7 +1873,7 @@ async function checkReplies(quiet) {
   // One email naming two saved jobs at the same company goes with one job only: the one its words name, else the one
   // furthest along (then the newest), since a wrong move is worse than none.
   const said = m => (m.subject + " " + m.snippet).toLowerCase(), sv = m => saved.find(s => s.id === m.sid);
-  const rank = m => ["saved", "applied", "interview"].indexOf(sv(m)?.status) * 1e13 + (Date.parse(sv(m)?.created_at) || 0);
+  const rank = m => ["saved", "applied", "interview", "offer"].indexOf(sv(m)?.status) * 1e13 + (Date.parse(sv(m)?.created_at) || 0);
   mailSuggest = found.filter(m => { const twins = found.filter(x => x.msgId === m.msgId); if (twins.length < 2) return true;
     const named = twins.filter(x => said(x).includes(String(sv(x)?.job.title || "").toLowerCase()));
     return (named.length ? named : twins).reduce((a, b) => rank(b) > rank(a) ? b : a) === m; });
@@ -1851,18 +1882,19 @@ async function checkReplies(quiet) {
   if (found.length) { toast(`${mailSuggest.length} ${mailSuggest.length === 1 ? "reply" : "replies"} from your companies. See My Jobs.`); if ($("#vMine").classList.contains("hidden") && $("#sheet").classList.contains("hidden")) openApp("mine"); }
   else if (!quiet) toast("No new replies from your companies.");
 }
-const STAGE_WORD = { applied: "Applied", interview: "Interviewing", offer: "Offer", closed: "Closed" };
+const STAGE_WORD = { applied: "Applied", interview: "Interviewing", offer: "Offer", closed: "Closed", pulled: "Closed" };
 function mailCards() {
   if (!mailSuggest.length) return "";
   return `<div class="today">${mailSuggest.map((m, i) => { const s = saved.find(x => x.id === m.sid); if (!s) return "";
     return `<div class="nudge go mailnudge"><div class="ni">${I.send}</div><div><b>${esc(s.job.title)} at ${esc(s.job.company)}</b><span>${m.from ? `${esc(m.from)} wrote` : "You pasted"} ${shortDay(m.at)}${m.subject ? `: “${esc(m.subject)}${/[.!?]$/.test(m.subject) ? "" : "."}”` : ":"} ${esc(m.snippet)}</span>
-      <div class="btnrow" style="margin-top:8px"><button class="btn small" data-mailyes="${i}">Move to ${STAGE_WORD[m.to]}</button><button class="btn ghost small" data-mailno="${i}">Not Now</button></div></div></div>`; }).join("")}
+      <div class="btnrow" style="margin-top:8px"><button class="btn small" data-mailyes="${i}">${m.to === "pulled" ? "Mark They Pulled It" : `Move to ${STAGE_WORD[m.to]}`}</button><button class="btn ghost small" data-mailno="${i}">Not Now</button></div></div></div>`; }).join("")}
     ${mailSuggest.length > 1 ? `<button class="btn ghost small" data-mailall style="margin-top:8px">Move All ${mailSuggest.length}</button>` : ""}</div>`;
 }
 async function acceptMail(m) {
   const s = saved.find(x => x.id === m.sid); if (!s) return null;
   const job = { ...s.job, mail: { kind: m.kind, from: m.from, ...(m.email ? { email: m.email } : {}), subject: m.subject, at: m.at, msgId: m.msgId }, mailSeen: [...(s.job.mailSeen || []), m.msgId].slice(-20) };
-  const patch = { status: m.to, job, updated_at: new Date().toISOString(), ...(m.to === "applied" && !s.follow_up ? { follow_up: isoDay(7) } : {}) };
+  if (m.to === "pulled") job.outcome = { kind: "withdrawn", at: isoDay(0, m.at) };
+  const patch = { status: m.to === "pulled" ? "closed" : m.to, job, updated_at: new Date().toISOString(), ...(m.to === "applied" && !s.follow_up ? { follow_up: isoDay(7) } : {}) };
   const { data, error } = await sb.from("saved_jobs").update(patch).eq("id", s.id).select().single();
   if (error) { toast(error.message); return null; }
   saved = saved.map(x => x.id === s.id ? data : x); return data;
@@ -1881,7 +1913,7 @@ document.addEventListener("click", async e => {
   let big = null;
   for (const m of pick) { const d = await acceptMail(m); if (d && (m.to === "offer" || (m.to === "interview" && !big))) big = [m.to, d]; }
   renderMine(); renderMatches();
-  toast(pick.length === 1 ? `Moved to ${STAGE_WORD[pick[0].to]}.` : `Moved ${pick.length} jobs.`);
+  toast(pick.length === 1 ? pick[0].to === "pulled" ? "Marked They Pulled It. It's in Closed." : `Moved to ${STAGE_WORD[pick[0].to]}.` : `Moved ${pick.length} jobs.`);
   if (big) celebrate(big[0], big[1]);
 });
 document.addEventListener("click", async e => {
@@ -1932,7 +1964,7 @@ function openSheet(id, keep) {
     <div class="pills">${j.fit ? `<span class="pill ${j.fit}">${FIT[j.fit]}</span>` : ""}${commissionPill(j)}${s && s.status !== "passed" ? `<span class="pill">In My Jobs</span>` : ""}</div>
     ${askApplied(j, s)}
     ${s && s.status !== "passed" ? `<h3>Where It Stands</h3>${trackBox(s)}${s.status !== "saved" || s.job.people?.length ? peopleBox(s) : ""}` : ""}
-    ${s && (s.status === "offer" || outcomeOf(s)) ? outcomeBox(s) + offerInfoBox(s) : ""}
+    ${s && hadOffer(s) ? outcomeBox(s) + offerInfoBox(s) : ""}
     <h3>Paper Trail</h3>
     ${gone ? `<div class="verdict gone"><b>Taken Down</b><p>${esc(j.company)} took it off their job board. Close it out and move on.</p></div>` : c.label && c.label !== "Looks Real" ? `<div class="verdict ${CHECK[c.label]}"><b>${esc(c.label)}</b><p>${VERDICT[c.label]}</p></div>` : ""}
     <ul class="ev">${gone ? `<li><span class="dot miss"></span>No longer on ${esc(j.company)}'s job board as of ${shortDay(gone)}.</li>` : ""}${c.good.map(g => `<li><span class="dot ok"></span>${esc(niceDates(g))}</li>`).join("")}${c.warn.map(w => `<li><span class="dot check"></span>${esc(niceDates(w))}</li>`).join("")}</ul>
@@ -1942,7 +1974,7 @@ function openSheet(id, keep) {
     <h3>Your Resume for This Job</h3>${madeFor(j)}
     <h3>Insider Moves</h3>${insider(j)}
     ${j.description ? `<details><summary class="section-h">${s ? `The Posting, Saved ${shortDay(s.created_at)}` : "The Posting"}</summary><p class="desc">${esc(j.description)}</p></details>` : ""}
-    <div class="stick">${s && ["applied", "interview", "offer"].includes(s.status)
+    <div class="stick">${s && (["applied", "interview", "offer"].includes(s.status) || hadOffer(s))
       ? `<a class="btn ghost" href="${esc(j.applyUrl)}" target="_blank" rel="noopener">Open the Posting ${I.out}</a>`   // already applied: no second Apply
       : `<a class="btn" href="${esc(j.applyUrl)}" target="_blank" rel="noopener" data-applyout="${esc(j.id)}">Apply on ${esc(possessive(j.company))} Site ${I.out}</a>`}${s ? "" : `<button class="icon" data-save="${esc(j.id)}" aria-label="Save">${I.mark}</button>`}</div>`;
   $("#sheet").classList.remove("hidden"); document.body.style.overflow = "hidden";
@@ -2018,6 +2050,7 @@ document.addEventListener("click", e => {
 });
 $("#sheet").addEventListener("click", e => { if (e.target.id === "sheet" || e.target.closest("[data-close]")) closeSheet(); });
 document.addEventListener("keydown", e => {
+  const ask = e.key === "Escape" && document.querySelector('.party [data-ended=""]'); if (ask) { ask.click(); return; }   // the question on top closes first
   if (e.key === "Escape" && !$("#sheet").classList.contains("hidden")) closeSheet();
   const o = e.target.closest?.('[data-open][role="button"]'); if (o && e.target === o && (e.key === "Enter" || e.key === " ")) { e.preventDefault(); openSheet(o.dataset.open); }
 });

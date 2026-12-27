@@ -1,6 +1,7 @@
 // Click-through test of the app in a real browser, with a stand-in for Supabase.
 // The stand-in keeps rows in memory and answers the match function with the real engine over sample postings.
 // Run: node test-ui/app.ui.mjs   (screenshots land in test-ui/shots/)
+// One part at a time: node test-ui/app.ui.mjs offers   (parts: new, back, resume, offers)
 import { createRequire } from "node:module";
 const { chromium } = createRequire(import.meta.url)("playwright");   // the copy installed on the machine
 import { readFile, mkdir } from "node:fs/promises";
@@ -107,11 +108,14 @@ const noSideScroll = async page => assert.ok(await page.evaluate(() => document.
 const shot = async (page, name) => { await page.evaluate(() => document.querySelector("#toast")?.classList.add("hidden")); return page.screenshot({ path: join(SHOTS, name + ".png"), fullPage: false }); };
 
 const browser = await chromium.launch();
+const PARTS = ["new", "back", "resume", "offers"], asked = process.argv.slice(2);
+assert.ok(asked.every(p => PARTS.includes(p)), "parts are: " + PARTS.join(", "));
+const part = p => !asked.length || asked.includes(p);
 let passed = 0;
 const step = async (name, fn) => { await fn(); passed++; console.log("ok -", name); };
 
 // 1. A new person, start to finish, on a phone.
-for (const dark of [false, true]) {
+if (part("new")) for (const dark of [false, true]) {
   const tag = dark ? "dark" : "light";
   const { ctx, page, errors } = await open(browser, { width: 390, height: 844, dark });
   await step(`[${tag}] the welcome says what it is, has About and Privacy, and lets people look without an account`, async () => {
@@ -267,7 +271,7 @@ const seed = {
     ],
   },
 };
-for (const [w, h, dark, tag] of [[390, 844, false, "phone-light"], [1280, 860, false, "desktop-light"], [1280, 860, true, "desktop-dark"]]) {
+if (part("back")) for (const [w, h, dark, tag] of [[390, 844, false, "phone-light"], [1280, 860, false, "desktop-light"], [1280, 860, true, "desktop-dark"]]) {
   const { ctx, page, errors } = await open(browser, { width: w, height: h, dark, seed });
   await step(`[${tag}] a taken-down posting is marked and offered to close out`, async () => {
     await page.waitForSelector("#mBody .summary");
@@ -298,7 +302,7 @@ const RESUME = { name: "Jordan Avery", email: "jordan@example.com", phone: "(817
   jobs: [{ title: "Purchasing Agent", company: "Lone Star Mechanical", dates: "Jan 2021 - Present", bullets: ["Kept the shop clean and organized", "Managed purchase orders and vendor lead times for 40+ active jobs", "Trained two coordinators on Epicor", "Ran onboarding for new contractor accounts"] },
     { title: "Counter Sales", company: "Builders Supply Co", dates: "2017 - 2020", bullets: ["Quoted doors and windows for contractor accounts", "Built takeoffs from plans"] }],
   skills: ["Purchasing", "Epicor", "Excel"], education: ["OSHA 10"] };
-{
+if (part("resume")) {
   const seed3 = structuredClone(seed);
   seed3.db.profiles[0].data = { ...seed3.db.profiles[0].data, pastTitles: ["Purchasing Agent"], resume: RESUME, wants: { roles: ["implementation", "purchasing"], remote: true, cities: [] } };
   const { ctx, page, errors } = await open(browser, { width: 390, height: 844, dark: false, seed: seed3 });
@@ -445,29 +449,31 @@ const RESUME = { name: "Jordan Avery", email: "jordan@example.com", phone: "(817
   await step("[resume] no page errors", async () => assert.deepEqual(errors, []));
   await ctx.close();
 }
-// 4. Three offers at once: take one, turn the rest down, and mark one the company pulled.
-{
+// 4. Four offers at once: take one, turn the rest down, and mark one the company pulled.
+// Dates count back from today, so these checks don't expire.
+if (part("offers")) {
+  const PULLED_ON = day(5).slice(0, 10), pulledSaid = new Date(PULLED_ON + "T12:00:00").toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", year: "numeric" });
   const mk = (n, company, title, status, extra = {}) => ({ id: "off" + n, user_id: "u1", job_key: `gh:${company.toLowerCase().replace(/\W+/g, "")}:${n}`, status, follow_up: null, note: null, created_at: old, updated_at: old, applied_at: old,
     job: { ...BOARD[0], id: `gh:${company.toLowerCase().replace(/\W+/g, "")}:${n}`, company, title, checkedAt: old, ...extra } });
   const seed4 = structuredClone(seed);
-  seed4.db.saved_jobs = [mk(1, "Dillard Associates", "Project Manager", "offer"), mk(2, "Hugh M. Cunningham", "Estimator", "offer"), mk(3, "Southwest Sales", "Inside Sales Lead", "offer"), mk(4, "BuildCo", "Purchasing Agent", "offer")];
+  seed4.db.saved_jobs = [mk(1, "Ridgeline Interiors", "Project Manager", "offer"), mk(2, "Prairie Door Co", "Estimator", "offer"), mk(3, "Lakeside Supply", "Inside Sales Lead", "offer"), mk(4, "BuildCo", "Purchasing Agent", "offer")];
   const { ctx, page, errors } = await open(browser, { width: 390, height: 844, dark: false, seed: seed4 });
   const row = id => page.evaluate(i => window.__db.saved_jobs.find(r => r.id === i), id);
   await step("[offers] They Pulled It closes the offer with the day it happened", async () => {
     await page.waitForSelector("#mBody .summary");
     await page.click('.tab[data-tab="mine"]');
-    await page.locator('#mineBody .rows [data-open="gh:southwestsales:3"]').click();
+    await page.locator('#mineBody .rows [data-open="gh:lakesidesupply:3"]').click();
     await page.waitForSelector('#sheetBody [data-outcome="off3"][data-val="withdrawn"]');
     await page.click('#sheetBody [data-outcome="off3"][data-val="withdrawn"]');
-    await page.fill("#ocAt", "2026-11-17");
+    await page.fill("#ocAt", PULLED_ON);
     await page.click('#sheetBody [data-ocsave="off3"]');
     await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off3").status === "closed");
-    assert.deepEqual((await row("off3")).job.outcome, { kind: "withdrawn", at: "2026-11-17" });
-    assert.ok((await page.textContent("#sheetBody")).includes("They Pulled It Tue, Nov 17, 2026"));
+    assert.deepEqual((await row("off3")).job.outcome, { kind: "withdrawn", at: PULLED_ON });
+    assert.ok((await page.textContent("#sheetBody")).includes("They Pulled It " + pulledSaid));
     await page.click("#sheet [data-close]");
   });
   await step("[offers] I Turned It Down keeps a reason, and the chip shows on the job's card", async () => {
-    await page.locator('#mineBody .rows [data-open="gh:hughmcunningham:2"]').click();
+    await page.locator('#mineBody .rows [data-open="gh:prairiedoorco:2"]').click();
     await page.click('#sheetBody [data-outcome="off2"][data-val="declined"]');
     await page.click('#sheetBody [data-ocwhy="Pay"]');
     await page.click('#sheetBody [data-ocsave="off2"]');
@@ -479,7 +485,7 @@ const RESUME = { name: "Jordan Avery", email: "jordan@example.com", phone: "(817
     await shot(page, "phone-light-offers-closed");
   });
   await step("[offers] what each offer pays lines up side by side, and Answer By lands on Today", async () => {
-    await page.locator('#mineBody .rows [data-open="gh:dillardassociates:1"]').click();
+    await page.locator('#mineBody .rows [data-open="gh:ridgelineinteriors:1"]').click();
     await page.click('#sheetBody [data-offeredit="off1"]');
     await page.fill("#of-base", "$80,000 a year");
     await page.fill("#of-answerBy", new Date(Date.now() + 2 * 864e5).toISOString().slice(0, 10));
@@ -489,7 +495,7 @@ const RESUME = { name: "Jordan Avery", email: "jordan@example.com", phone: "(817
     const sheet = await page.textContent("#sheetBody");
     assert.ok(sheet.includes("Still to ask: Bonus or Commission"), "blank details read as things to ask");
     await page.click("#sheet [data-close]");
-    assert.ok((await page.textContent("#mineBody .today")).includes("Dillard Associates wants an answer by"));
+    assert.ok((await page.textContent("#mineBody .today")).includes("Ridgeline Interiors wants an answer by"));
     await page.locator('#mineBody .rows [data-open="gh:buildco:4"]').click();
     await page.click('#sheetBody [data-offeredit="off4"]');
     await page.fill("#of-base", "$72k");
@@ -508,17 +514,17 @@ const RESUME = { name: "Jordan Avery", email: "jordan@example.com", phone: "(817
     await page.click("#sheet [data-close]");
   });
   await step("[offers] Accepted fires the hired moment, then offers to turn down the other open offer", async () => {
-    await page.locator('#mineBody .rows [data-open="gh:dillardassociates:1"]').click();
+    await page.locator('#mineBody .rows [data-open="gh:ridgelineinteriors:1"]').click();
     await page.click('#sheetBody [data-outcome="off1"][data-val="accepted"]');
     await page.waitForSelector(".takeover.told .tk-done");
     assert.ok((await page.textContent(".takeover")).includes("You're Hired!"));
-    assert.ok((await page.textContent(".takeover .tk-story")).includes("Dillard Associates"));
+    assert.ok((await page.textContent(".takeover .tk-story")).includes("Ridgeline Interiors"));
     await shot(page, "phone-light-hired");
     await page.emulateMedia({ colorScheme: "dark" }); await shot(page, "phone-dark-hired"); await page.emulateMedia({ colorScheme: "light" });
     await page.click(".takeover .tk-done");
     await page.waitForSelector("[data-othersyes]");
     const ask = await page.textContent(".party");
-    assert.ok(ask.includes("BuildCo") && !ask.includes("Southwest") && !ask.includes("Cunningham"), "only open offers are asked about: " + ask);
+    assert.ok(ask.includes("BuildCo") && !ask.includes("Lakeside") && !ask.includes("Prairie"), "only open offers are asked about: " + ask);
     await shot(page, "phone-light-offers-others");
     await page.click("[data-othersyes]");
     await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off4").status === "closed");
@@ -539,6 +545,70 @@ const RESUME = { name: "Jordan Avery", email: "jordan@example.com", phone: "(817
     assert.equal((await row("off4")).job.outcome.kind, "accepted");
     assert.equal((await row("off1")).job.outcome, undefined, "the earlier pick goes back to an open offer");
     await page.click("[data-othersno]");
+  });
+  await step("[offers] Undo on Accepted reopens the offers turned down along with it", async () => {
+    await page.click("#sheet [data-close]");
+    await page.locator('#mineBody .rows [data-open="gh:ridgelineinteriors:1"]').click();
+    await page.click('#sheetBody [data-outcome="off1"][data-val="accepted"]');
+    await page.waitForSelector(".takeover.told .tk-done"); await page.click(".takeover .tk-done");
+    await page.click("[data-othersyes]");
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off4").status === "closed");
+    await page.waitForSelector("[data-othersyes]", { state: "detached" });
+    await page.click('#sheetBody [data-occlear="off1"]');
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off4").status === "offer");
+    assert.equal((await row("off4")).job.outcome, undefined);
+    assert.equal((await row("off1")).job.outcome, undefined);
+    assert.equal((await row("off2")).job.outcome.reason, "Pay", "one they turned down themselves stays turned down");
+  });
+  await step("[offers] Closed on an offer asks which way it ended, and Escape leaves it open", async () => {
+    await page.click('#sheetBody [data-status="off1"][data-val="closed"]');
+    await page.waitForSelector('.party [data-ended="declined"]');
+    await page.waitForTimeout(200);
+    await shot(page, "phone-light-offer-ended");
+    await page.emulateMedia({ colorScheme: "dark" }); await shot(page, "phone-dark-offer-ended"); await page.emulateMedia({ colorScheme: "light" });
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".party", { state: "detached" });
+    assert.equal((await row("off1")).status, "offer");
+    assert.ok(await page.isVisible("#sheet"), "the job stays on screen");
+    await page.click('#sheetBody [data-status="off1"][data-val="closed"]');
+    await page.click('.party [data-ended="withdrawn"]');
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").status === "closed");
+    assert.equal((await row("off1")).job.outcome.kind, "withdrawn");
+    assert.ok(!(await page.textContent("#sheetBody .stick")).includes("Apply on"), "an offer that ended doesn't ask them to apply again");
+    await page.click('#sheetBody .ocsaid [data-val="withdrawn"]');   // Edit: the day can still be changed
+    await page.fill("#ocAt", PULLED_ON);
+    await page.click('#sheetBody [data-ocsave="off1"]');
+    await page.waitForFunction(d => window.__db.saved_jobs.find(r => r.id === "off1").job.outcome.at === d, PULLED_ON);
+    await page.locator("#sheetBody .ocseg").scrollIntoViewIfNeeded();
+    await shot(page, "phone-light-offer-pulled-sheet");
+  });
+  await step("[offers] tapping Offer on one that ended reopens it without a second party", async () => {
+    await page.click('#sheetBody [data-status="off1"][data-val="offer"]');
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").status === "offer");
+    assert.equal((await row("off1")).job.outcome, undefined);
+    assert.equal(await page.locator(".party").count(), 0);
+    await page.click("#sheet [data-close]");
+  });
+  await step("[offers] a pasted email that pulls the offer marks They Pulled It in one tap", async () => {
+    await page.click("#mineBody [data-pastereply]");
+    await page.click('#sheetBody [data-prjob="off1"]');
+    await page.fill("#prText", "Subject: Your offer\nUnfortunately Ridgeline Interiors has to rescind your offer due to budget cuts.");
+    await page.click("#prGo");
+    await page.waitForSelector("#mineBody [data-mailyes]");
+    assert.equal(await page.textContent("#mineBody [data-mailyes]"), "Mark They Pulled It");
+    await page.waitForTimeout(400);
+    await shot(page, "phone-light-offer-pulled-email");
+    await page.click("#mineBody [data-mailyes]");
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").status === "closed");
+    assert.equal((await row("off1")).job.outcome.kind, "withdrawn");
+    assert.equal(await page.locator(".party").count(), 0, "bad news gets no confetti");
+    await page.click('#mineBody details summary').catch(() => {});
+    await page.locator('#mineBody .rows [data-open="gh:ridgelineinteriors:1"]').click();
+    assert.ok((await page.textContent("#sheetBody")).includes("They Pulled the Offer"));
+    await page.click('#sheetBody [data-occlear="off1"]');
+    await page.waitForFunction(() => window.__db.saved_jobs.find(r => r.id === "off1").status === "offer");
+    await page.click("#sheet [data-close]");
+    await page.locator('#mineBody .rows [data-open="gh:buildco:4"]').click();
   });
   await step("[offers] moving an offer back by hand clears its outcome", async () => {
     await page.click('#sheetBody [data-status="off4"][data-val="interview"]');
