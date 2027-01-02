@@ -27,6 +27,20 @@ export function payLawState(location) {
   return null;
 }
 
+const YEAR_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, twelve: 12, fifteen: 15 };
+const COMPANY_BEFORE = /(in business|history|serving|founded|established|celebrat\w*|our (company|team|firm|family)|\bwe(['\u2019]ve| have)|has been|have been)[^.!?]{0,40}$/i;
+const COMPANY_AFTER = /^\s*(in business|of history|old\b|strong\b|serving|of serving|of service|of excellence|of (combined|collective))/i;
+
+/** The years a posting asks for. "7-10 years" asks for 7, and "in business for 25 years" is the company talking about itself. */
+export function yearsAsked(text) {
+  const d = String(text || "");
+  const re = /\b(?:(\d{1,2})|(one|two|three|four|five|six|seven|eight|nine|ten|twelve|fifteen))\s*(?:\(\d{1,2}\)\s*)?\+?\s*(?:(?:-|\u2013|\u2014|to)\s*\d{1,2}\s*\+?\s*)?(?:or more\s+)?(?:years?|yrs?)\b/gi;
+  return [...d.matchAll(re)]
+    .filter(m => !COMPANY_BEFORE.test(d.slice(Math.max(0, m.index - 70), m.index)) && !COMPANY_AFTER.test(d.slice(m.index + m[0].length)))
+    .map(m => m[1] ? Number(m[1]) : YEAR_WORDS[m[2].toLowerCase()])
+    .filter(n => n > 0 && n < 30);
+}
+
 // The evidence trail for one posting, and a plain label from it.
 // seen: { firstSeen, lastSeen, timesSeen, reposts, repostFirstSeen } from the app's own record of company boards.
 export function postingCheck(job, seen = null, now = Date.now()) {
@@ -44,7 +58,7 @@ export function postingCheck(job, seen = null, now = Date.now()) {
   if (job.source === "Company Site") good.push(`On the Company's Own Job Board as of ${mdy(seen?.lastSeen || now)}`);
   if (seen?.reposts) { warn.push(`Reposted ${seen.reposts === 1 ? "Once" : seen.reposts + " Times"} Since ${mdy(seen.repostFirstSeen)}`); stale += seen.reposts >= 2 ? 2 : 1; }
   if (PIPELINE.test(text)) { pipeline = true; warn.push("Pipeline Posting: They're Collecting Resumes for Future Openings"); }
-  const yrs = [...String(job.description || "").matchAll(/(\d{1,2})\s*\+?\s*(?:or more\s+)?years/gi)].map(m => Number(m[1])).filter(n => n < 30);
+  const yrs = yearsAsked(job.description);
   if (ENTRY.test(text) && yrs.length && Math.max(...yrs) >= 5) { warn.push(`Asks for Entry Level and ${Math.max(...yrs)}+ Years`); stale++; }
   if (job.payMin && job.payMax && job.payMax / job.payMin > 2) warn.push("Pay Range Is Very Wide");
   if (job.payMax || job.payMin) good.push("Pay Listed");
@@ -71,7 +85,7 @@ const has = (list, re) => list.some(s => re.test(String(s)));
 export function knockouts(job, profile = {}) {
   const d = String(job.description || ""), out = [];
   const mine = [...(profile.skills || []), ...(profile.certs || []), ...(profile.pastTitles || []), ...(profile.education || []), ...(profile.resume?.education || [])];
-  const yrs = [...d.matchAll(/(\d{1,2})\s*\+?\s*(?:or more\s+)?years/gi)].map(m => Number(m[1])).filter(n => n > 0 && n < 30);
+  const yrs = yearsAsked(d);
   if (yrs.length) {
     const need = Math.max(...yrs), have = Number(profile.years) || 0;
     out.push({ need: `${need}+ Years`, status: have >= need ? "ok" : have >= need - 2 ? "check" : "miss", note: have ? `You have ${have}` : "Add your years on the Me tab" });
