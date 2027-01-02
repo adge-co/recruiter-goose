@@ -128,3 +128,15 @@ test("checking a pasted posting includes the posting check and knockouts", () =>
   assert.ok(r.check.label);
   assert.equal(r.knockouts.find(k => k.need === "CDL").status, "miss");
 });
+
+test("years asked: the low end of a range, never the company's own age", async () => {
+  const { yearsAsked } = await import("../src/trust.js");
+  const need = d => knockouts({ description: d }, { years: 7 }).filter(k => /Years/.test(k.need)).map(k => `${k.need} ${k.status}`).join();
+  assert.equal(need("7-10 years of experience required."), "7+ Years ok");
+  assert.equal(need("1 to 2 years in an office."), "1+ Years ok");
+  assert.equal(need("No experience required. We have been in business for 25 years."), "");
+  assert.equal(need("Family owned, 25 years in business. 3+ years of estimating."), "3+ Years ok");
+  assert.equal(need("Minimum of five (5) years in construction."), "5+ Years ok");
+  assert.equal(need("10+ years managing projects."), "10+ Years miss");
+  assert.deepEqual(yearsAsked("3 yrs exp"), [3]);
+});

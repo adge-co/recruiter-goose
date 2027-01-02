@@ -2,7 +2,7 @@
 // the reasons it fits and anything to watch for. Runs in Node 18+ and Deno (Supabase).
 
 import * as S from "./sources/index.js";
-import { postingCheck, knockouts } from "./trust.js";
+import { postingCheck, knockouts, yearsAsked } from "./trust.js";
 import { inCity, vagueIn } from "./places.js";
 
 // Words people use for the same kind of role. A role the person types that isn't here is used as-is.
@@ -332,7 +332,7 @@ export function checkJob(job, profile) {
   const r = score(j, p);
   const text = norm(j.description);
   const gaps = [], headsUp = [];
-  const yrs = [...j.description.matchAll(/(\d{1,2})\s*\+?\s*(?:or more\s+)?years/gi)].map(m => Number(m[1])).filter(n => n < 30);
+  const yrs = yearsAsked(j.description);
   if (yrs.length && Math.max(...yrs) > p.years) gaps.push(`Asks for ${Math.max(...yrs)}+ years; you have ${p.years}`);
   const travel = j.description.match(/travel[^.]{0,40}?(\d{2})\s*%|(\d{2})\s*%[^.]{0,30}travel/i);
   if (travel && Number(travel[1] || travel[2]) >= 25) headsUp.push(`Travel up to ${travel[1] || travel[2]}%`);
